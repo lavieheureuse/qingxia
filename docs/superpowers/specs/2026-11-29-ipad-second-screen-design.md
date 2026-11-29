@@ -89,7 +89,7 @@
 2. **服务名与端口改名**：mDNS 服务 `_eternaldisplay._udp` → `_qxscreen._udp`，避免与原版共存时互相发现。端口沿用上游默认值（具体值由实现者查上游代码确认）。
 3. **用"首次确认 + 记住设备"取代六位配对码**（§6.4）。
 4. **传输加密**（§6.4）。
-5. **控制接口**：新增 `--control-stdio` 模式，主机端通过 stdin/stdout 的 JSON 行与插件通信（§6.2）。该模式做成**无界面构建**（cargo feature 关闭）：上游自带的 egui 窗口、一键更新器、每日更新检查、故障上报都编译排除，不作为运行时开关。（设计方决定：避免联网上报和装回上游版本，也让合并上游时的差异集中。）
+5. **控制接口**：新增 `--control-stdio` 模式，主机端通过 stdin/stdout 的 JSON 行与插件通信（§6.2）。该模式建立在上游已有的无界面运行路径（`ETERNAL_HEADLESS`）上：不启动 egui 窗口，而上游的更新器只由窗口启动，所以也不会检查或安装上游版本；诊断上传的地址是构建时从密钥注入的，我们的 CI 不注入，上传功能因此处于"本构建无上传地址"状态。（设计方决定，读上游 v0.3.6 代码后由"编译排除"改为此方式：效果相同，改动更少，合并上游更容易。验收时用抓包或防火墙日志确认 host 运行期间没有外连。）
 6. **默认值**：扩展模式、60fps、码率上限提高到 50 Mbps（上游阶梯 4–50 Mbps 保留）、HEVC 关闭、音频关闭。
 7. **构建**：GitHub Actions（Windows runner）构建 host、打包 FFmpeg 7.1 DLL、按上游方式固定 VDD 安装件版本与 SHA-256，输出 `qx-second-screen-core-<版本>-win-x64.zip`。
 
@@ -103,7 +103,8 @@
 
 **数据目录** `plugin-data/com.qingxia.second-screen/`：
 
-- `core/<版本>/`：解压后的内核
+- `core/current/`：解压后的内核（固定路径，防火墙规则按程序路径登记，路径不随版本变）；更新时先解压到 `core/staging/`，校验通过、host 停止后再替换
+- `host-data/`：host 自己的设置与日志（通过环境变量 `ETERNAL_APP_DATA_DIR` 指定，避免和原版 EternalMonitor 的 `%APPDATA%\EternalMonitor` 混用）
 - `config.json`：帧率、HEVC、码率上限、当前内核版本
 - `trusted-devices.json`：已信任设备（名称、公钥、首次允许时间、最近连接时间）
 - `host-identity.key`：主机端长期私钥（文件 ACL 限当前用户）
