@@ -1,0 +1,538 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>iPad 副屏 - iostool 客户端原型</title>
+  <link rel="stylesheet" href="./ipad.css">
+  <script src="./ipad.js" defer></script>
+</head>
+<body>
+  <svg class="icon-library" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+    <defs>
+      <symbol id="i-monitor" viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="13" rx="2"/><path d="M8 21h8M12 17v4"/></symbol>
+      <symbol id="i-second" viewBox="0 0 24 24"><rect x="2" y="5" width="13" height="10" rx="2"/><rect x="11" y="9" width="11" height="9" rx="2"/><path d="M16.5 18v2"/></symbol>
+      <symbol id="i-back" viewBox="0 0 24 24"><path d="m15 18-6-6 6-6"/></symbol>
+      <symbol id="i-chevron-right" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></symbol>
+      <symbol id="i-chevron-down" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+      <symbol id="i-settings" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.6 1.6 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.6 1.6 0 0 0-1.8-.3 1.6 1.6 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.6 1.6 0 0 0-1-1.5 1.6 1.6 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.6 1.6 0 0 0 .3-1.8 1.6 1.6 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.6 1.6 0 0 0 1.5-1 1.6 1.6 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.6 1.6 0 0 0 1.8.3h.1a1.6 1.6 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.6 1.6 0 0 0 1 1.5 1.6 1.6 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.6 1.6 0 0 0-.3 1.8v.1a1.6 1.6 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.6 1.6 0 0 0-1.5 1Z"/></symbol>
+      <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></symbol>
+      <symbol id="i-image" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="8.5" cy="9.5" r="1.5"/><path d="m21 16-5-5-6 6-2-2-5 5"/></symbol>
+      <symbol id="i-wifi" viewBox="0 0 24 24"><path d="M5 12.6a10 10 0 0 1 14 0M8.5 16.1a5 5 0 0 1 7 0M12 19.5h.01M2 9a15 15 0 0 1 20 0"/></symbol>
+      <symbol id="i-usb" viewBox="0 0 24 24"><path d="M12 3v14M8 7l4-4 4 4M6 12v2a4 4 0 0 0 4 4h4a4 4 0 0 0 4-4v-2"/><circle cx="12" cy="19.5" r="1.5"/></symbol>
+      <symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 3l7 3v5.5c0 4.8-2.9 7.8-7 9.5-4.1-1.7-7-4.7-7-9.5V6l7-3Z"/><path d="m9 12 2.2 2.2L15.5 10"/></symbol>
+      <symbol id="i-alert" viewBox="0 0 24 24"><path d="M12 3 2 20h20L12 3Z"/><path d="M12 9v5m0 3.2v.3"/></symbol>
+      <symbol id="i-lock" viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></symbol>
+      <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M20 11a8 8 0 0 0-14.6-4M20 4v5h-5M4 13a8 8 0 0 0 14.6 4M4 20v-5h5"/></symbol>
+      <symbol id="i-keyboard" viewBox="0 0 24 24"><rect x="2" y="5" width="20" height="14" rx="2"/><path d="M6 9h2m3 0h2m3 0h2M6 13h2m3 0h2m3 0h2M7 16h10"/></symbol>
+      <symbol id="i-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 10v6m0-9.5v.5"/></symbol>
+      <symbol id="i-power" viewBox="0 0 24 24"><path d="M12 3v8M6.4 6.4a8 8 0 1 0 11.2 0"/></symbol>
+      <symbol id="i-close" viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></symbol>
+      <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M4.9 4.9l1.4 1.4m11.4 11.4 1.4 1.4M2 12h2m16 0h2M4.9 19.1l1.4-1.4m11.4-11.4 1.4-1.4"/></symbol>
+      <symbol id="i-moon" viewBox="0 0 24 24"><path d="M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5Z"/></symbol>
+      <symbol id="i-sliders" viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h16"/><circle cx="8" cy="6" r="2"/><circle cx="15" cy="12" r="2"/><circle cx="10" cy="18" r="2"/></symbol>
+      <symbol id="i-note" viewBox="0 0 24 24"><rect x="5" y="3" width="14" height="18" rx="2"/><path d="M9 8h6M9 12h6M9 16h4"/></symbol>
+      <symbol id="i-gauge" viewBox="0 0 24 24"><path d="M5 17a8 8 0 1 1 14 0"/><path d="m12 13 3.5-3.5"/></symbol>
+      <symbol id="i-heart" viewBox="0 0 24 24"><path d="M12 20s-7-4.5-7-10a4 4 0 0 1 7-2.5A4 4 0 0 1 19 10c0 5.5-7 10-7 10Z"/></symbol>
+      <symbol id="i-terminal" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="m7 9 3 3-3 3m5 0h4"/></symbol>
+      <symbol id="i-spark" viewBox="0 0 24 24"><path d="m12 3 2 5 5 2-5 2-2 5-2-5-5-2 5-2 2-5Z"/></symbol>
+      <symbol id="i-book" viewBox="0 0 24 24"><path d="M4 5.5A2.5 2.5 0 0 1 6.5 3H20v17H6.5A2.5 2.5 0 0 0 4 22V5.5Z"/></symbol>
+      <symbol id="i-camera" viewBox="0 0 24 24"><rect x="3" y="6" width="18" height="14" rx="2"/><circle cx="12" cy="13" r="3.5"/><path d="M8 6l1.5-2h5L16 6"/></symbol>
+      <symbol id="i-globe" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/></symbol>
+    </defs>
+  </svg>
+
+  <div class="ipad-hardware">
+    <div class="ipad-camera" aria-hidden="true"></div>
+    <div class="ipad-screen" id="ipad-screen">
+      <!-- iPadOS 系统状态栏 -->
+      <div class="ios-statusbar" id="ios-statusbar">
+        <div class="status-left">
+          <span>13:20</span>
+          <span>11月29日 周日</span>
+        </div>
+        <div class="status-right">
+          <svg class="icon" style="width:14px;height:14px;" aria-hidden="true"><use href="#i-wifi"/></svg>
+          <span class="battery-pill">
+            <span>82%</span>
+            <span class="battery-body" aria-hidden="true"><span class="battery-fill"></span></span>
+          </span>
+        </div>
+      </div>
+
+      <!-- 1. 工作台（含系统版本不足变体） -->
+      <section id="view-workbench" class="screen-view workbench-view" aria-label="iostool 工作台">
+        <svg class="workbench-scenery" viewBox="0 0 1194 834" preserveAspectRatio="none" aria-hidden="true">
+          <path d="M0 540 L210 380 L430 480 L700 320 L950 450 L1194 350 L1194 834 L0 834 Z" fill="rgba(16, 48, 52, 0.45)"/>
+          <path d="M0 640 L280 510 L560 610 L860 470 L1194 590 L1194 834 L0 834 Z" fill="rgba(12, 36, 38, 0.58)"/>
+        </svg>
+
+        <header class="wb-header">
+          <div>
+            <h1 class="wb-title">工作台</h1>
+            <p class="wb-sub" id="wb-os-label">iPadOS 18.1 · 13 个工具</p>
+          </div>
+          <div style="display:flex; gap:14px; align-items:flex-start;">
+            <div class="wb-bg-action">
+              <button id="ipad-theme-btn" class="glass-circle-btn" type="button" title="切换浅色或深色主题" aria-label="切换浅色或深色主题">
+                <svg class="icon"><use id="ipad-theme-icon" href="#i-moon"/></svg>
+              </button>
+              <span class="wb-bg-label">外观</span>
+            </div>
+            <div class="wb-bg-action">
+              <button id="wb-bg-btn" class="glass-circle-btn" type="button" title="更换壁纸提示" aria-label="更换背景">
+                <svg class="icon"><use href="#i-image"/></svg>
+              </button>
+              <span class="wb-bg-label">背景</span>
+            </div>
+          </div>
+        </header>
+
+        <div class="wb-grid-wrap">
+          <div class="wb-grid" id="wb-grid">
+            <button class="app-tile" type="button" data-tool="记事本"><span class="app-squircle ico-notes"><svg class="icon"><use href="#i-note"/></svg></span><span class="app-label">记事本</span></button>
+            <button class="app-tile" type="button" data-tool="测网速"><span class="app-squircle ico-speed"><svg class="icon"><use href="#i-gauge"/></svg></span><span class="app-label">测网速</span></button>
+            <button class="app-tile" type="button" data-tool="网络检测"><span class="app-squircle ico-net"><svg class="icon"><use href="#i-globe"/></svg></span><span class="app-label">网络检测</span></button>
+            <button class="app-tile" type="button" data-tool="蓝牙心率"><span class="app-squircle ico-heart"><svg class="icon"><use href="#i-heart"/></svg></span><span class="app-label">蓝牙心率</span></button>
+            <button class="app-tile" type="button" data-tool="密码本"><span class="app-squircle ico-vault"><svg class="icon"><use href="#i-lock"/></svg></span><span class="app-label">密码本</span></button>
+            <button class="app-tile" type="button" data-tool="远程连接"><span class="app-squircle ico-rdp"><svg class="icon"><use href="#i-monitor"/></svg></span><span class="app-label">远程连接</span></button>
+            <button class="app-tile" type="button" data-tool="FRP 客户端"><span class="app-squircle ico-frp"><svg class="icon"><use href="#i-wifi"/></svg></span><span class="app-label">FRP 客户端</span></button>
+            <button class="app-tile" type="button" data-tool="SSH"><span class="app-squircle ico-ssh"><svg class="icon"><use href="#i-terminal"/></svg></span><span class="app-label">SSH</span></button>
+            <button class="app-tile" type="button" data-tool="AI 对话"><span class="app-squircle ico-ai"><svg class="icon"><use href="#i-spark"/></svg></span><span class="app-label">AI 对话</span></button>
+            <button class="app-tile" type="button" data-tool="回忆演示"><span class="app-squircle ico-mem"><svg class="icon"><use href="#i-image"/></svg></span><span class="app-label">回忆演示</span></button>
+            <button class="app-tile" type="button" data-tool="英语绘本"><span class="app-squircle ico-eng"><svg class="icon"><use href="#i-book"/></svg></span><span class="app-label">英语绘本</span></button>
+            <button class="app-tile" type="button" data-tool="拾影"><span class="app-squircle ico-film"><svg class="icon"><use href="#i-camera"/></svg></span><span class="app-label">拾影</span></button>
+            <button id="tile-second-screen" class="app-tile" type="button" data-tool="副屏">
+              <span class="app-squircle ico-second">
+                <svg class="icon"><use href="#i-second"/></svg>
+                <span id="tile-lock-badge" class="lock-badge" hidden aria-hidden="true">
+                  <svg class="icon"><use href="#i-lock"/></svg>
+                </span>
+              </span>
+              <span class="app-label">副屏</span>
+            </button>
+          </div>
+        </div>
+
+        <div class="wb-footer">
+          <div class="glass-search-pill">
+            <svg class="icon" aria-hidden="true"><use href="#i-search"/></svg>
+            <input id="wb-search" type="search" placeholder="搜索工具" aria-label="搜索工具">
+          </div>
+        </div>
+      </section>
+
+      <!-- 2. 扫描列表（有设备 / 空状态） -->
+      <section id="view-scan" class="screen-view" hidden aria-label="副屏扫描列表">
+        <header class="ipad-topbar">
+          <div class="topbar-left">
+            <button id="scan-back-btn" class="nav-btn" type="button" aria-label="返回工作台">
+              <svg class="icon"><use href="#i-back"/></svg>
+              <span>工作台</span>
+            </button>
+          </div>
+          <h1 class="topbar-title">副屏</h1>
+          <div class="topbar-right">
+            <button id="scan-empty-toggle" class="nav-btn" type="button" title="切换空状态演示">空状态</button>
+            <button id="scan-settings-btn" class="nav-btn" type="button" aria-label="副屏设置">
+              <svg class="icon"><use href="#i-settings"/></svg>
+            </button>
+          </div>
+        </header>
+
+        <div class="split-panes">
+          <div class="pane-primary">
+            <div class="scan-status-bar">
+              <div class="scan-indicator">
+                <span class="pulse-ring" aria-hidden="true"></span>
+                <span id="scan-status-text">正在查找电脑…</span>
+              </div>
+              <button id="rescan-btn" class="nav-btn" type="button">
+                <svg class="icon"><use href="#i-refresh"/></svg>
+                <span>刷新</span>
+              </button>
+            </div>
+
+            <div id="scan-list-wrap">
+              <div class="inset-section-title">可用电脑（点选即连接）</div>
+              <div class="inset-card" id="host-list"></div>
+            </div>
+
+            <div id="scan-empty-wrap" class="inset-card empty-card" hidden>
+              <div class="empty-icon-box" aria-hidden="true">
+                <svg class="icon"><use href="#i-monitor"/></svg>
+              </div>
+              <h2>未发现可用电脑</h2>
+              <p>没找到电脑？确认电脑已打开轻匣的副屏插件，且在同一 Wi-Fi</p>
+              <button id="empty-retry-btn" class="ios-btn ios-btn-primary" type="button">
+                <svg class="icon"><use href="#i-refresh"/></svg>
+                <span>重新查找</span>
+              </button>
+            </div>
+
+            <details id="manual-ip-details" class="manual-ip-details">
+              <summary>
+                <span>手动输入 IP</span>
+                <svg class="icon" aria-hidden="true"><use href="#i-chevron-down"/></svg>
+              </summary>
+              <div class="manual-ip-body">
+                <label class="field-label" for="manual-ip-input">电脑局域网 IP 地址</label>
+                <div class="ip-input-row">
+                  <input id="manual-ip-input" class="ios-input mono" type="text" placeholder="例如 192.168.1.28" spellcheck="false">
+                  <button id="manual-ip-connect" class="ios-btn ios-btn-primary" type="button">连接</button>
+                </div>
+                <span id="manual-ip-error" class="field-error" hidden>请输入有效的 IPv4 地址（例如 192.168.1.28）</span>
+              </div>
+            </details>
+          </div>
+
+          <aside class="pane-aside" aria-label="本机信息与连接说明">
+            <div class="aside-card">
+              <h3>本机副屏身份</h3>
+              <p>首次连接陌生电脑时，电脑端会弹窗确认允许，允许后将双向记住公钥指纹。</p>
+              <div class="kv-list">
+                <div class="kv-item">
+                  <span>本机名称</span>
+                  <strong id="aside-device-name">小明的 iPad</strong>
+                </div>
+                <div class="kv-item">
+                  <span>支持分辨率</span>
+                  <strong class="mono">2360 × 1640</strong>
+                </div>
+                <div class="kv-item">
+                  <span>传输加密</span>
+                  <strong>ChaCha20-Poly1305</strong>
+                </div>
+              </div>
+            </div>
+
+            <div class="aside-card">
+              <h3>使用提示</h3>
+              <p>已信任电脑可点击直接进入扩展桌面；未信任电脑会在电脑端弹出确认。USB 模式需在电脑运行 Apple Devices。</p>
+            </div>
+
+            <div class="aside-card">
+              <h3>键盘快捷键</h3>
+              <div class="kv-list">
+                <div class="kv-item"><span>重新查找电脑</span><strong class="mono">Alt + R</strong></div>
+                <div class="kv-item"><span>打开副屏设置</span><strong class="mono">Alt + ,</strong></div>
+                <div class="kv-item"><span>全屏呼出控制条</span><strong class="mono">三指轻点 / 空格</strong></div>
+              </div>
+            </div>
+          </aside>
+        </div>
+      </section>
+
+      <!-- 3. 等待确认 -->
+      <section id="view-waiting" class="screen-view" hidden aria-label="等待电脑确认">
+        <header class="ipad-topbar">
+          <div class="topbar-left">
+            <button id="wait-cancel-top" class="nav-btn" type="button">
+              <svg class="icon"><use href="#i-back"/></svg>
+              <span>副屏</span>
+            </button>
+          </div>
+          <h1 class="topbar-title">等待确认</h1>
+          <div class="topbar-right"></div>
+        </header>
+        <div class="center-stage">
+          <div class="focus-card">
+            <div class="focus-badge-icon is-wait" aria-hidden="true">
+              <svg class="icon"><use href="#i-monitor"/></svg>
+            </div>
+            <h2 id="wait-title">正在连接「客厅主机」</h2>
+            <p>请在电脑上点击「允许」。允许后将记住这台电脑，下次点击即可直接连入。</p>
+            <div class="fp-compare">
+              <div class="fp-compare-row"><span>本机名称</span><strong id="wait-device-name">小明的 iPad</strong></div>
+              <div class="fp-compare-row"><span>连接方式</span><strong id="wait-link-type">Wi-Fi</strong></div>
+            </div>
+            <div class="focus-actions">
+              <button id="wait-cancel-btn" class="ios-btn ios-btn-secondary" type="button">取消</button>
+            </div>
+            <div class="demo-helper-bar">
+              <span>单端评审演示:</span>
+              <button id="sim-pc-allow" class="ios-btn ios-btn-primary" style="min-height:34px;font-size:13px;" type="button">模拟电脑点击允许</button>
+              <button id="sim-pc-deny" class="ios-btn ios-btn-danger" style="min-height:34px;font-size:13px;" type="button">模拟电脑点击拒绝</button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- 4. 全屏副屏（Windows 扩展桌面 + 三指呼出控制条） -->
+      <section id="view-fullscreen" class="screen-view" hidden aria-label="全屏副屏扩展桌面">
+        <div class="fullscreen-stage" id="fullscreen-stage">
+          <div class="win-desktop-area">
+            <!-- Windows 窗口 1 -->
+            <div id="win-1" class="win-app-window is-front" style="left: 56px; top: 72px; width: 610px; height: 420px;">
+              <div class="win-app-bar">
+                <span>架构评审记录.md - 轻匣编辑器</span>
+                <div class="win-app-controls" aria-hidden="true"><span>─</span><span>□</span><span>×</span></div>
+              </div>
+              <div class="win-doc-layout">
+                <div class="win-doc-tree">
+                  <div class="win-tree-item is-active">架构评审记录.md</div>
+                  <div class="win-tree-item">协议状态机.md</div>
+                  <div class="win-tree-item">性能基准表.csv</div>
+                  <div class="win-tree-item">驱动安装说明.txt</div>
+                </div>
+                <div class="win-doc-body">
+                  <h3>扩展显示器渲染通道确认</h3>
+                  <p>当前桌面作为 Windows 扩展屏输出至 iPad 副屏，采用虚拟显示器驱动固定由独显硬件编码，经 ChaCha20-Poly1305 加密后直连传输。</p>
+                  <p>触控操作支持单指点击、拖动窗口、双指滚动以及长按触发右键菜单；外接妙控键盘与屏幕软键盘均可直接输入。</p>
+                </div>
+              </div>
+            </div>
+
+            <!-- Windows 窗口 2 -->
+            <div id="win-2" class="win-app-window" style="right: 54px; bottom: 52px; width: 470px; height: 310px;">
+              <div class="win-app-bar">
+                <span>性能监视 - 任务管理器（示例数据）</span>
+                <div class="win-app-controls" aria-hidden="true"><span>─</span><span>□</span><span>×</span></div>
+              </div>
+              <div class="win-perf-body">
+                <div class="win-perf-cards">
+                  <div class="win-perf-tile">
+                    <span>硬件编码器</span>
+                    <strong>NVENC H.264</strong>
+                  </div>
+                  <div class="win-perf-tile">
+                    <span>显示分辨率</span>
+                    <strong class="mono">2360 × 1640</strong>
+                  </div>
+                  <div class="win-perf-tile">
+                    <span>目标帧率</span>
+                    <strong id="win-fps-label" class="mono">60 Hz</strong>
+                  </div>
+                  <div class="win-perf-tile">
+                    <span>加解密耗时</span>
+                    <strong class="mono">0.4 ms</strong>
+                  </div>
+                </div>
+                <p style="font-size:12px; color:var(--win-muted);">提示: 点击窗口可切换前后台层级，三指轻点屏幕或点击顶部抓手呼出控制条。</p>
+              </div>
+            </div>
+          </div>
+
+          <!-- 模拟 Windows 任务栏 -->
+          <div class="win-taskbar">
+            <div></div>
+            <div class="win-task-center">
+              <button class="win-task-btn is-active" id="task-win-1" type="button">轻匣编辑器</button>
+              <button class="win-task-btn" id="task-win-2" type="button">任务管理器</button>
+            </div>
+            <div class="win-tray mono">
+              <span>拼</span>
+              <span>13:20</span>
+            </div>
+          </div>
+
+          <!-- 触控替代入口抓手（控制条收起时显示） -->
+          <button id="gesture-grabber" class="gesture-grabber" type="button" aria-label="呼出副屏控制条">
+            <span>三指轻点或点此呼出控制条</span>
+          </button>
+
+          <!-- 三指轻点呼出的半透明控制条 -->
+          <div id="hud-bar" class="hud-bar" hidden role="toolbar" aria-label="副屏控制条">
+            <button id="hud-disconnect" class="hud-btn is-danger" type="button">
+              <svg class="icon" aria-hidden="true"><use href="#i-power"/></svg>
+              <span>断开</span>
+            </button>
+            <span class="hud-sep" aria-hidden="true"></span>
+            <button id="hud-fps" class="hud-btn" type="button">
+              <svg class="icon" aria-hidden="true"><use href="#i-gauge"/></svg>
+              <span id="hud-fps-text">帧率 60Hz</span>
+            </button>
+            <button id="hud-keyboard" class="hud-btn" type="button" aria-pressed="false">
+              <svg class="icon" aria-hidden="true"><use href="#i-keyboard"/></svg>
+              <span>键盘</span>
+            </button>
+            <button id="hud-info" class="hud-btn" type="button" aria-expanded="false">
+              <svg class="icon" aria-hidden="true"><use href="#i-info"/></svg>
+              <span>连接信息</span>
+            </button>
+            <span class="hud-sep" aria-hidden="true"></span>
+            <button id="hud-hide" class="hud-btn" type="button" aria-label="收起控制条" title="收起控制条">
+              <svg class="icon"><use href="#i-close"/></svg>
+            </button>
+          </div>
+
+          <!-- 连接信息浮层 -->
+          <div id="hud-popover" class="hud-popover" hidden role="dialog" aria-label="连接信息">
+            <h3>副屏连接信息</h3>
+            <div class="hud-kv"><span>主机电脑</span><strong id="info-host">DESKTOP-WORK01</strong></div>
+            <div class="hud-kv"><span>连接方式</span><strong id="info-link">USB 数据线</strong></div>
+            <div class="hud-kv"><span>分辨率</span><strong class="mono">2360 × 1640</strong></div>
+            <div class="hud-kv"><span>当前帧率</span><strong id="info-fps" class="mono">59.8 fps</strong></div>
+            <div class="hud-kv"><span>实时码率</span><strong id="info-rate" class="mono">18.4 Mbps</strong></div>
+            <div class="hud-kv"><span>解码与加密</span><strong>VideoToolbox · ChaCha20</strong></div>
+          </div>
+
+          <!-- 模拟 iPadOS 软键盘 -->
+          <div id="ipad-keyboard" class="ipad-keyboard" hidden aria-label="模拟外接/软键盘">
+            <div class="kbd-toolbar">
+              <span>iPadOS 虚拟键盘（发送键位至 Windows）</span>
+              <button id="kbd-close" class="ios-btn ios-btn-secondary" style="min-height:32px;font-size:12.5px;padding:0 12px;" type="button">收起键盘</button>
+            </div>
+            <div class="kbd-row">
+              <button class="kbd-key is-fn" type="button">Esc</button>
+              <button class="kbd-key" type="button">Q</button><button class="kbd-key" type="button">W</button><button class="kbd-key" type="button">E</button><button class="kbd-key" type="button">R</button><button class="kbd-key" type="button">T</button><button class="kbd-key" type="button">Y</button><button class="kbd-key" type="button">U</button><button class="kbd-key" type="button">I</button><button class="kbd-key" type="button">O</button><button class="kbd-key" type="button">P</button>
+              <button class="kbd-key is-fn" type="button">Backspace</button>
+            </div>
+            <div class="kbd-row">
+              <button class="kbd-key is-fn" type="button">Tab</button>
+              <button class="kbd-key" type="button">A</button><button class="kbd-key" type="button">S</button><button class="kbd-key" type="button">D</button><button class="kbd-key" type="button">F</button><button class="kbd-key" type="button">G</button><button class="kbd-key" type="button">H</button><button class="kbd-key" type="button">J</button><button class="kbd-key" type="button">K</button><button class="kbd-key" type="button">L</button>
+              <button class="kbd-key is-fn" type="button">Enter</button>
+            </div>
+            <div class="kbd-row">
+              <button class="kbd-key is-fn" type="button">Ctrl</button>
+              <button class="kbd-key is-fn" type="button">Win</button>
+              <button class="kbd-key is-fn" type="button">Alt</button>
+              <button class="kbd-key is-space" type="button">空格</button>
+              <button class="kbd-key is-fn" type="button">←</button>
+              <button class="kbd-key is-fn" type="button">→</button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- 5. 错误状态（被拒绝 / 连接失败 / 电脑身份已变化） -->
+      <section id="view-error" class="screen-view" hidden aria-label="连接错误">
+        <header class="ipad-topbar">
+          <div class="topbar-left">
+            <button id="err-back-top" class="nav-btn" type="button">
+              <svg class="icon"><use href="#i-back"/></svg>
+              <span>副屏</span>
+            </button>
+          </div>
+          <h1 class="topbar-title" id="err-nav-title">连接未成功</h1>
+          <div class="topbar-right"></div>
+        </header>
+        <div class="center-stage">
+          <div class="focus-card">
+            <div id="err-icon-box" class="focus-badge-icon is-error" aria-hidden="true">
+              <svg class="icon"><use id="err-icon-use" href="#i-alert"/></svg>
+            </div>
+            <h2 id="err-title">连接被拒绝</h2>
+            <p id="err-desc">电脑端未允许连接为副屏，或等待确认已超时。</p>
+            <div id="err-fp-box" class="fp-compare" hidden>
+              <div class="fp-compare-row"><span>已记住指纹</span><strong class="mono">QX-9A4F-21C8</strong></div>
+              <div class="fp-compare-row"><span>本次收到指纹</span><strong class="mono" style="color:var(--danger);">QX-3F08-D941</strong></div>
+            </div>
+            <div class="focus-actions">
+              <button id="err-primary-btn" class="ios-btn ios-btn-primary" type="button">重试连接</button>
+              <button id="err-secondary-btn" class="ios-btn ios-btn-secondary" type="button">返回扫描列表</button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- 6. 设置页 -->
+      <section id="view-settings" class="screen-view" hidden aria-label="副屏设置">
+        <header class="ipad-topbar">
+          <div class="topbar-left">
+            <button id="settings-back-btn" class="nav-btn" type="button">
+              <svg class="icon"><use href="#i-back"/></svg>
+              <span>副屏</span>
+            </button>
+          </div>
+          <h1 class="topbar-title">副屏设置</h1>
+          <div class="topbar-right"></div>
+        </header>
+        <div class="settings-stage">
+          <div class="settings-column">
+            <div>
+              <div class="inset-section-title">本机身份</div>
+              <div class="inset-card">
+                <div class="settings-row-col">
+                  <label class="field-label" style="margin-top:0;" for="device-name-input">本机显示名称（将展示在电脑端确认窗口中）</label>
+                  <input id="device-name-input" class="ios-input" type="text" value="小明的 iPad" maxlength="32">
+                </div>
+              </div>
+            </div>
+
+            <div>
+              <div class="inset-section-title">已记住的电脑</div>
+              <div class="inset-card">
+                <div id="remembered-list"></div>
+                <div class="settings-row">
+                  <span style="color:var(--text-secondary); font-size:13.5px;">清除后，下次连接电脑需重新确认电脑指纹与允许请求</span>
+                  <button id="clear-hosts-btn" class="ios-btn ios-btn-danger" type="button">清除已记住的电脑</button>
+                </div>
+              </div>
+            </div>
+
+            <div>
+              <div class="inset-section-title">系统与协议</div>
+              <div class="inset-card">
+                <div class="settings-row">
+                  <span>系统要求</span>
+                  <strong style="color:var(--text-secondary);">iPadOS 17 或更高版本</strong>
+                </div>
+                <div class="settings-row">
+                  <span>加密与认证</span>
+                  <strong style="color:var(--text-secondary);">X25519 + ChaCha20-Poly1305</strong>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- iPadOS 底部 Home Indicator -->
+      <div class="home-indicator-wrap" aria-hidden="true">
+        <div class="home-indicator"></div>
+      </div>
+
+      <!-- 原生风格 Alert 弹窗（系统版本不足 / 清除确认） -->
+      <div id="ios-alert-backdrop" class="ios-alert-backdrop" hidden role="dialog" aria-modal="true" aria-labelledby="ios-alert-title">
+        <div class="ios-alert">
+          <div class="ios-alert-body">
+            <h3 id="ios-alert-title">提示</h3>
+            <p id="ios-alert-msg"></p>
+          </div>
+          <div class="ios-alert-actions" id="ios-alert-actions"></div>
+        </div>
+      </div>
+
+      <div id="ios-toast" class="ios-toast" role="status" aria-live="polite" hidden></div>
+    </div>
+  </div>
+
+  <!-- 独立打开时的右下角状态切换面板 -->
+  <aside id="proto-switcher" class="proto-switcher" aria-label="原型状态切换面板">
+    <div id="proto-panel" class="proto-panel" hidden>
+      <div class="proto-panel-head">
+        <strong>iPad 端状态切换</strong>
+        <button id="proto-close" class="ios-btn ios-btn-secondary" style="min-height:30px;padding:0 10px;font-size:12px;" type="button">收起</button>
+      </div>
+      <div class="proto-group-title">工作台与版本校验</div>
+      <div class="proto-btn-grid">
+        <button class="proto-state-btn" type="button" data-state="workbench">工作台</button>
+        <button class="proto-state-btn" type="button" data-state="unsupported">系统版本不足</button>
+      </div>
+      <div class="proto-group-title">发现与连接</div>
+      <div class="proto-btn-grid">
+        <button class="proto-state-btn" type="button" data-state="scan">扫描列表</button>
+        <button class="proto-state-btn" type="button" data-state="scan-empty">扫描空状态</button>
+        <button class="proto-state-btn" type="button" data-state="waiting">等待电脑确认</button>
+        <button class="proto-state-btn" type="button" data-state="settings">设置页</button>
+      </div>
+      <div class="proto-group-title">全屏副屏</div>
+      <div class="proto-btn-grid">
+        <button class="proto-state-btn" type="button" data-state="fullscreen">全屏副屏</button>
+        <button class="proto-state-btn" type="button" data-state="fullscreen-controls">已呼出控制条</button>
+      </div>
+      <div class="proto-group-title">异常状态</div>
+      <div class="proto-btn-grid">
+        <button class="proto-state-btn" type="button" data-state="error-denied">被拒绝</button>
+        <button class="proto-state-btn" type="button" data-state="error-failed">连接失败</button>
+        <button class="proto-state-btn" type="button" data-state="error-identity">电脑身份已变化</button>
+      </div>
+    </div>
+    <button id="proto-fab" class="proto-fab" type="button" aria-expanded="false">
+      <svg class="icon" aria-hidden="true"><use href="#i-sliders"/></svg>
+      <span>状态切换</span>
+    </button>
+  </aside>
+</body>
+</html>

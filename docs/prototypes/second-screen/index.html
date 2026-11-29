@@ -1,0 +1,777 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>iPad 副屏 交互原型总览（电脑端插件 + iPad iostool）</title>
+  <style>
+    /* finesse · register=product · A=slate-sage · B=system-ui · C=dual-stage · D=feedback · E=neutral-shell · SOUL=5 SPECTACLE=2 DENSITY=6 */
+    :root {
+      --shell-page: #eaedf2;
+      --shell-bar: #f8f9fb;
+      --shell-card: #fcfcfd;
+      --shell-muted-bg: #eef1f6;
+      --shell-border: rgba(15, 23, 42, .11);
+      --shell-border-strong: rgba(15, 23, 42, .20);
+      --shell-ink: #111827;
+      --shell-ink-2: #4b5563;
+      --shell-ink-3: #6b7280;
+      --shell-accent: #1d5fb8;
+      --shell-accent-soft: #e6effc;
+      --shell-on-accent: #f8fafc;
+      --shell-pc-accent: #315c43;
+      --shell-shadow: 0 18px 44px -18px rgba(15, 23, 42, .26);
+      --shell-focus: rgba(29, 95, 184, .26);
+      --font-ui: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei UI", sans-serif;
+    }
+
+    [data-theme="dark"] {
+      --shell-page: #0c0f14;
+      --shell-bar: #131821;
+      --shell-card: #181e29;
+      --shell-muted-bg: #202735;
+      --shell-border: rgba(255, 255, 255, .11);
+      --shell-border-strong: rgba(255, 255, 255, .20);
+      --shell-ink: #f3f6fb;
+      --shell-ink-2: #b4bcc9;
+      --shell-ink-3: #858f9e;
+      --shell-accent: #6ea8ff;
+      --shell-accent-soft: rgba(110, 168, 255, .16);
+      --shell-on-accent: #07111f;
+      --shell-pc-accent: #6bc48e;
+      --shell-shadow: 0 22px 52px -16px rgba(0, 0, 0, .65);
+      --shell-focus: rgba(110, 168, 255, .30);
+    }
+
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      min-width: 320px;
+      overflow-x: clip;
+      background: var(--shell-page);
+      color: var(--shell-ink);
+      font-family: var(--font-ui);
+      font-size: 13.5px;
+      line-height: 1.45;
+    }
+
+    body {
+      min-height: 100dvh;
+      display: flex;
+      flex-direction: column;
+    }
+
+    button {
+      font: inherit;
+      color: inherit;
+      cursor: pointer;
+      white-space: nowrap;
+      transition: background-color 140ms ease-out, border-color 140ms ease-out, transform 90ms ease-out;
+    }
+    button:active:not(:disabled) { transform: scale(0.98); }
+    button:focus-visible, a:focus-visible {
+      outline: 2px solid var(--shell-accent);
+      outline-offset: 2px;
+      box-shadow: 0 0 0 4px var(--shell-focus);
+    }
+    [hidden] { display: none !important; }
+    h1, h2, p { margin: 0; }
+
+    .icon-library { position: absolute; width: 0; height: 0; overflow: hidden; }
+    .icon {
+      width: 15px;
+      height: 15px;
+      fill: none;
+      stroke: currentColor;
+      stroke-width: 1.85;
+      stroke-linecap: round;
+      stroke-linejoin: round;
+      flex-shrink: 0;
+    }
+
+    /* 顶部单行评审导航栏 */
+    .review-topbar {
+      min-height: 56px;
+      padding: 8px 18px;
+      background: var(--shell-bar);
+      border-bottom: 1px solid var(--shell-border);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+      position: sticky;
+      top: 0;
+      z-index: 40;
+    }
+    .brand-block {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+    .brand-mark {
+      width: 32px;
+      height: 32px;
+      border-radius: 9px;
+      background: var(--shell-accent);
+      color: var(--shell-on-accent);
+      display: grid;
+      place-items: center;
+    }
+    .brand-title { font-size: 15.5px; font-weight: 700; }
+    .brand-sub { font-size: 11.5px; color: var(--shell-ink-3); }
+
+    .toolbar-controls {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+    .seg-bar {
+      display: inline-flex;
+      padding: 3px;
+      border-radius: 9px;
+      background: var(--shell-muted-bg);
+      border: 1px solid var(--shell-border);
+      gap: 2px;
+    }
+    .seg-btn {
+      min-height: 30px;
+      padding: 0 11px;
+      border: 0;
+      border-radius: 6px;
+      background: transparent;
+      color: var(--shell-ink-2);
+      font-size: 12.5px;
+      font-weight: 600;
+    }
+    .seg-btn.is-active {
+      background: var(--shell-card);
+      color: var(--shell-ink);
+      box-shadow: 0 1px 3px rgba(0, 0, 0, .10);
+    }
+
+    .pill-toggle {
+      min-height: 36px;
+      padding: 0 12px;
+      border-radius: 9px;
+      border: 1px solid var(--shell-border-strong);
+      background: var(--shell-card);
+      color: var(--shell-ink-2);
+      font-size: 12.5px;
+      font-weight: 600;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .pill-toggle.is-on {
+      background: var(--shell-accent-soft);
+      color: var(--shell-accent);
+      border-color: var(--shell-accent);
+    }
+    .link-btn {
+      min-height: 34px;
+      padding: 0 11px;
+      border-radius: 8px;
+      border: 1px solid var(--shell-border);
+      background: var(--shell-card);
+      color: var(--shell-ink-2);
+      font-size: 12px;
+      font-weight: 600;
+      text-decoration: none;
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+    }
+    .link-btn:hover { border-color: var(--shell-accent); color: var(--shell-accent); }
+
+    /* 画布区域 */
+    .stage-main {
+      flex: 1;
+      padding: 18px 20px 26px;
+      display: flex;
+      align-items: flex-start;
+      justify-content: center;
+      gap: 22px;
+    }
+
+    .device-column {
+      display: flex;
+      flex-direction: column;
+      align-items: flex-start;
+      gap: 8px;
+      min-width: 0;
+    }
+    .column-head {
+      width: 100%;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 0 2px;
+    }
+    .column-title {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      font-size: 13px;
+      font-weight: 700;
+    }
+    .role-tag {
+      font-size: 11px;
+      font-weight: 600;
+      padding: 2px 7px;
+      border-radius: 5px;
+      background: var(--shell-muted-bg);
+      color: var(--shell-ink-2);
+    }
+    .column-meta { font-size: 11.5px; color: var(--shell-ink-3); }
+
+    .frame-viewport {
+      position: relative;
+      overflow: hidden;
+      border-radius: 16px;
+    }
+    .frame-viewport.is-pc {
+      border: 1px solid var(--shell-border-strong);
+      box-shadow: var(--shell-shadow);
+      background: var(--shell-card);
+    }
+    .frame-viewport.is-ipad {
+      background: transparent;
+    }
+    .frame-viewport iframe {
+      border: 0;
+      display: block;
+      transform-origin: top left;
+    }
+
+    /* 联动同步提示条 */
+    .sync-toast {
+      position: fixed;
+      left: 50%;
+      bottom: 20px;
+      transform: translateX(-50%);
+      padding: 8px 15px;
+      border-radius: 999px;
+      background: var(--shell-ink);
+      color: var(--shell-card);
+      font-size: 12px;
+      font-weight: 600;
+      box-shadow: var(--shell-shadow);
+      z-index: 80;
+      white-space: nowrap;
+    }
+
+    /* 右下角统一状态切换小面板 */
+    .proto-switcher {
+      position: fixed;
+      right: 16px;
+      bottom: 16px;
+      z-index: 90;
+      display: flex;
+      flex-direction: column;
+      align-items: flex-end;
+      gap: 8px;
+    }
+    .proto-panel {
+      width: 340px;
+      max-width: calc(100vw - 32px);
+      max-height: 76vh;
+      overflow-y: auto;
+      padding: 13px;
+      border-radius: 14px;
+      background: var(--shell-card);
+      border: 1px solid var(--shell-border-strong);
+      box-shadow: var(--shell-shadow);
+    }
+    .proto-panel-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding-bottom: 8px;
+      margin-bottom: 8px;
+      border-bottom: 1px solid var(--shell-border);
+    }
+    .proto-panel-head strong { font-size: 13px; }
+    .proto-tabs {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 4px;
+      padding: 3px;
+      border-radius: 8px;
+      background: var(--shell-muted-bg);
+      margin-bottom: 10px;
+    }
+    .proto-tab {
+      min-height: 28px;
+      border: 0;
+      border-radius: 6px;
+      background: transparent;
+      color: var(--shell-ink-2);
+      font-size: 12px;
+      font-weight: 600;
+    }
+    .proto-tab.is-active {
+      background: var(--shell-card);
+      color: var(--shell-ink);
+      box-shadow: 0 1px 2px rgba(0, 0, 0, .08);
+    }
+    .proto-group-title {
+      font-size: 11px;
+      font-weight: 700;
+      color: var(--shell-ink-3);
+      margin: 9px 0 5px;
+    }
+    .proto-btn-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 5px;
+    }
+    .proto-state-btn {
+      padding: 6px 8px;
+      border-radius: 7px;
+      border: 1px solid var(--shell-border);
+      background: var(--shell-muted-bg);
+      color: var(--shell-ink);
+      font-size: 11.5px;
+      text-align: left;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .proto-state-btn:hover { border-color: var(--shell-accent); }
+    .proto-state-btn.is-active {
+      background: var(--shell-accent);
+      color: var(--shell-on-accent);
+      border-color: var(--shell-accent);
+      font-weight: 650;
+    }
+    .proto-fab {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      min-height: 40px;
+      padding: 0 15px;
+      border-radius: 999px;
+      border: 1px solid var(--shell-border-strong);
+      background: var(--shell-card);
+      color: var(--shell-ink);
+      font-size: 12.5px;
+      font-weight: 650;
+      box-shadow: var(--shell-shadow);
+    }
+
+    @media (max-width: 960px) {
+      .stage-main { flex-direction: column; align-items: center; }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after {
+        animation-duration: .01ms !important;
+        animation-iteration-count: 1 !important;
+        transition-duration: .01ms !important;
+      }
+    }
+  </style>
+</head>
+<body>
+  <svg class="icon-library" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+    <defs>
+      <symbol id="i-second" viewBox="0 0 24 24"><rect x="2" y="5" width="13" height="10" rx="2"/><rect x="11" y="9" width="11" height="9" rx="2"/><path d="M16.5 18v2"/></symbol>
+      <symbol id="i-link" viewBox="0 0 24 24"><path d="M10 13a5 5 0 0 0 7.1 0l2.1-2.1a5 5 0 0 0-7.1-7.1l-1.2 1.2"/><path d="M14 11a5 5 0 0 0-7.1 0l-2.1 2.1a5 5 0 0 0 7.1 7.1l1.2-1.2"/></symbol>
+      <symbol id="i-external" viewBox="0 0 24 24"><path d="M14 4h6v6m0-6L11 13M10 5H5v14h14v-5"/></symbol>
+      <symbol id="i-sliders" viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h16"/><circle cx="8" cy="6" r="2"/><circle cx="15" cy="12" r="2"/><circle cx="10" cy="18" r="2"/></symbol>
+    </defs>
+  </svg>
+
+  <header class="review-topbar">
+    <div class="brand-block">
+      <div class="brand-mark" aria-hidden="true">
+        <svg class="icon"><use href="#i-second"/></svg>
+      </div>
+      <div>
+        <h1 class="brand-title">iPad 副屏 交互原型</h1>
+        <p class="brand-sub">轻匣电脑端插件 (900×720) + iostool iPad 端 (1194×834 横屏)</p>
+      </div>
+    </div>
+
+    <div class="toolbar-controls">
+      <div class="seg-bar" role="group" aria-label="视图布局">
+        <button class="seg-btn is-active" type="button" data-layout="split">双端并排</button>
+        <button class="seg-btn" type="button" data-layout="pc">仅看电脑端</button>
+        <button class="seg-btn" type="button" data-layout="ipad">仅看 iPad 端</button>
+      </div>
+
+      <button id="sync-toggle-btn" class="pill-toggle is-on" type="button" aria-pressed="true" title="开启后两端的连接请求、允许/拒绝和断开操作会同步联动">
+        <svg class="icon" aria-hidden="true"><use href="#i-link"/></svg>
+        <span>双端联动: 开启</span>
+      </button>
+
+      <div class="seg-bar" role="group" aria-label="深浅色切换">
+        <button class="seg-btn is-active" type="button" data-theme-mode="system">跟随系统</button>
+        <button class="seg-btn" type="button" data-theme-mode="light">浅色</button>
+        <button class="seg-btn" type="button" data-theme-mode="dark">深色</button>
+      </div>
+
+      <a class="link-btn" href="./pc.html" target="_blank" rel="noopener">
+        <svg class="icon" aria-hidden="true"><use href="#i-external"/></svg>
+        <span>单独打开电脑端</span>
+      </a>
+      <a class="link-btn" href="./ipad.html" target="_blank" rel="noopener">
+        <svg class="icon" aria-hidden="true"><use href="#i-external"/></svg>
+        <span>单独打开 iPad 端</span>
+      </a>
+    </div>
+  </header>
+
+  <main class="stage-main" id="stage-main">
+    <section class="device-column" id="col-pc" aria-label="电脑端插件视图">
+      <div class="column-head">
+        <div class="column-title">
+          <span class="role-tag">Windows 轻匣插件</span>
+          <span>iPad 副屏主机端</span>
+        </div>
+        <span class="column-meta">900×720 等比缩放</span>
+      </div>
+      <div class="frame-viewport is-pc" id="pc-viewport">
+        <iframe id="pc-frame" src="./pc.html?embed=1" width="900" height="720" title="电脑端副屏插件原型"></iframe>
+      </div>
+    </section>
+
+    <section class="device-column" id="col-ipad" aria-label="iPad 端客户端视图">
+      <div class="column-head">
+        <div class="column-title">
+          <span class="role-tag">iPad iostool</span>
+          <span>副屏客户端（含外框）</span>
+        </div>
+        <span class="column-meta">1194×834 横屏画布</span>
+      </div>
+      <div class="frame-viewport is-ipad" id="ipad-viewport">
+        <iframe id="ipad-frame" src="./ipad.html?embed=1" width="1246" height="886" title="iPad 端副屏原型"></iframe>
+      </div>
+    </section>
+  </main>
+
+  <div id="sync-toast" class="sync-toast" role="status" aria-live="polite" hidden></div>
+
+  <!-- 统一状态切换小面板 -->
+  <aside class="proto-switcher" aria-label="原型状态切换面板">
+    <div id="proto-panel" class="proto-panel" hidden>
+      <div class="proto-panel-head">
+        <strong>快速跳转状态</strong>
+        <button id="proto-close" class="seg-btn" style="background:var(--shell-muted-bg);" type="button">收起</button>
+      </div>
+      <div class="proto-tabs" role="tablist">
+        <button class="proto-tab is-active" type="button" data-ptab="combo">联动场景</button>
+        <button class="proto-tab" type="button" data-ptab="pc">电脑端</button>
+        <button class="proto-tab" type="button" data-ptab="ipad">iPad 端</button>
+      </div>
+
+      <!-- 联动场景页 -->
+      <div id="tab-combo">
+        <div class="proto-group-title">一键演练双端状态</div>
+        <div class="proto-btn-grid">
+          <button class="proto-state-btn" type="button" data-combo="onboarding">首次安装引导</button>
+          <button class="proto-state-btn" type="button" data-combo="ready">等待扫码发现</button>
+          <button class="proto-state-btn" type="button" data-combo="confirm">首次请求确认中</button>
+          <button class="proto-state-btn" type="button" data-combo="topmost">隐藏窗口置顶弹窗</button>
+          <button class="proto-state-btn" type="button" data-combo="connected">双端已连全屏推流</button>
+          <button class="proto-state-btn" type="button" data-combo="hud">全屏呼出控制条</button>
+        </div>
+      </div>
+
+      <!-- 电脑端全部状态 -->
+      <div id="tab-pc" hidden>
+        <div class="proto-group-title">首次引导（三步）</div>
+        <div class="proto-btn-grid">
+          <button class="proto-state-btn" type="button" data-pc-state="onboarding-download">1. 下载内核</button>
+          <button class="proto-state-btn" type="button" data-pc-state="onboarding-download-error">1b. 下载失败</button>
+          <button class="proto-state-btn" type="button" data-pc-state="onboarding-driver">2. 安装驱动</button>
+          <button class="proto-state-btn" type="button" data-pc-state="onboarding-done">3. 引导完成</button>
+        </div>
+        <div class="proto-group-title">连接状态</div>
+        <div class="proto-btn-grid">
+          <button class="proto-state-btn" type="button" data-pc-state="waiting">等待连接(USB可用)</button>
+          <button class="proto-state-btn" type="button" data-pc-state="waiting-no-usb">等待(USB不可用)</button>
+          <button class="proto-state-btn" type="button" data-pc-state="request">插件内确认卡</button>
+          <button class="proto-state-btn" type="button" data-pc-state="request-topmost">Windows 置顶弹窗</button>
+          <button class="proto-state-btn" type="button" data-pc-state="connected">已连接实时指标</button>
+        </div>
+        <div class="proto-group-title">定位主页区块</div>
+        <div class="proto-btn-grid">
+          <button class="proto-state-btn" type="button" data-pc-state="settings">设置区块</button>
+          <button class="proto-state-btn" type="button" data-pc-state="trusted">已信任设备</button>
+          <button class="proto-state-btn" type="button" data-pc-state="maintenance">维护与排障</button>
+        </div>
+      </div>
+
+      <!-- iPad 端全部状态 -->
+      <div id="tab-ipad" hidden>
+        <div class="proto-group-title">工作台与系统检查</div>
+        <div class="proto-btn-grid">
+          <button class="proto-state-btn" type="button" data-ipad-state="workbench">工作台</button>
+          <button class="proto-state-btn" type="button" data-ipad-state="unsupported">系统版本不足</button>
+        </div>
+        <div class="proto-group-title">扫描与等待</div>
+        <div class="proto-btn-grid">
+          <button class="proto-state-btn" type="button" data-ipad-state="scan">扫描列表</button>
+          <button class="proto-state-btn" type="button" data-ipad-state="scan-empty">扫描空状态</button>
+          <button class="proto-state-btn" type="button" data-ipad-state="waiting">等待电脑允许</button>
+          <button class="proto-state-btn" type="button" data-ipad-state="settings">iPad 设置页</button>
+        </div>
+        <div class="proto-group-title">全屏副屏</div>
+        <div class="proto-btn-grid">
+          <button class="proto-state-btn" type="button" data-ipad-state="fullscreen">全屏副屏</button>
+          <button class="proto-state-btn" type="button" data-ipad-state="fullscreen-controls">已呼出控制条</button>
+        </div>
+        <div class="proto-group-title">错误状态</div>
+        <div class="proto-btn-grid">
+          <button class="proto-state-btn" type="button" data-ipad-state="error-denied">被拒绝</button>
+          <button class="proto-state-btn" type="button" data-ipad-state="error-failed">连接失败</button>
+          <button class="proto-state-btn" type="button" data-ipad-state="error-identity">电脑身份已变化</button>
+        </div>
+      </div>
+    </div>
+
+    <button id="proto-fab" class="proto-fab" type="button" aria-expanded="false">
+      <svg class="icon" aria-hidden="true"><use href="#i-sliders"/></svg>
+      <span>状态切换</span>
+    </button>
+  </aside>
+
+  <script>
+    (function () {
+      "use strict";
+
+      const $ = (id) => document.getElementById(id);
+      const pcFrame = $("pc-frame");
+      const ipadFrame = $("ipad-frame");
+      const pcViewport = $("pc-viewport");
+      const ipadViewport = $("ipad-viewport");
+      const colPc = $("col-pc");
+      const colIpad = $("col-ipad");
+      const stageMain = $("stage-main");
+
+      let layoutMode = "split";
+      let syncEnabled = true;
+      let themeMode = "system";
+      let toastTimer = null;
+
+      function safeGetStorage(key) {
+        try { return window.localStorage.getItem(key); } catch (e) { return null; }
+      }
+      function safeSetStorage(key, val) {
+        try { window.localStorage.setItem(key, val); } catch (e) {}
+      }
+
+      function showToast(msg) {
+        const el = $("sync-toast");
+        el.textContent = msg;
+        el.hidden = false;
+        clearTimeout(toastTimer);
+        toastTimer = setTimeout(() => { el.hidden = true; }, 2400);
+      }
+
+      function postTo(frame, payload) {
+        if (frame && frame.contentWindow) {
+          try { frame.contentWindow.postMessage(payload, "*"); } catch (e) {}
+        }
+      }
+
+      function applyTheme(mode) {
+        themeMode = mode || "system";
+        let resolved = themeMode;
+        if (resolved === "system") {
+          resolved = window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+        }
+        if (resolved === "dark") {
+          document.documentElement.setAttribute("data-theme", "dark");
+        } else {
+          document.documentElement.removeAttribute("data-theme");
+        }
+        document.querySelectorAll("[data-theme-mode]").forEach((btn) => {
+          btn.classList.toggle("is-active", btn.getAttribute("data-theme-mode") === themeMode);
+        });
+        postTo(pcFrame, { type: "set-theme", theme: themeMode });
+        postTo(ipadFrame, { type: "set-theme", theme: themeMode });
+      }
+
+      function scaleViewports() {
+        const vw = Math.max(320, stageMain.clientWidth - 40);
+        const vh = Math.max(380, window.innerHeight - 135);
+
+        if (layoutMode === "split") {
+          colPc.hidden = false;
+          colIpad.hidden = false;
+          if (vw >= 920) {
+            const pcBudgetW = Math.floor((vw - 24) * 0.42);
+            const ipadBudgetW = Math.floor((vw - 24) * 0.58);
+            const pcScale = Math.min(1, pcBudgetW / 900, vh / 720);
+            const ipadScale = Math.min(1, ipadBudgetW / 1246, vh / 886);
+            applyScale(pcViewport, pcFrame, 900, 720, pcScale);
+            applyScale(ipadViewport, ipadFrame, 1246, 886, ipadScale);
+          } else {
+            const pcScale = Math.min(1, vw / 900);
+            const ipadScale = Math.min(1, vw / 1246);
+            applyScale(pcViewport, pcFrame, 900, 720, pcScale);
+            applyScale(ipadViewport, ipadFrame, 1246, 886, ipadScale);
+          }
+        } else if (layoutMode === "pc") {
+          colPc.hidden = false;
+          colIpad.hidden = true;
+          const pcScale = Math.min(1, vw / 900, vh / 720);
+          applyScale(pcViewport, pcFrame, 900, 720, pcScale);
+        } else {
+          colPc.hidden = true;
+          colIpad.hidden = false;
+          const ipadScale = Math.min(1, vw / 1246, vh / 886);
+          applyScale(ipadViewport, ipadFrame, 1246, 886, ipadScale);
+        }
+      }
+
+      function applyScale(box, iframe, w, h, scale) {
+        const s = Math.max(0.24, scale);
+        box.style.width = Math.round(w * s) + "px";
+        box.style.height = Math.round(h * s) + "px";
+        iframe.style.transform = "scale(" + s.toFixed(4) + ")";
+      }
+
+      document.querySelectorAll("[data-layout]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          layoutMode = btn.getAttribute("data-layout");
+          document.querySelectorAll("[data-layout]").forEach((b) => {
+            b.classList.toggle("is-active", b === btn);
+          });
+          scaleViewports();
+        });
+      });
+
+      document.querySelectorAll("[data-theme-mode]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const next = btn.getAttribute("data-theme-mode");
+          safeSetStorage("qx-proto-theme", next);
+          applyTheme(next);
+        });
+      });
+
+      $("sync-toggle-btn").addEventListener("click", () => {
+        syncEnabled = !syncEnabled;
+        $("sync-toggle-btn").classList.toggle("is-on", syncEnabled);
+        $("sync-toggle-btn").setAttribute("aria-pressed", syncEnabled ? "true" : "false");
+        $("sync-toggle-btn").querySelector("span").textContent = syncEnabled ? "双端联动: 开启" : "双端联动: 关闭";
+      });
+
+      // 状态切换面板
+      $("proto-fab").addEventListener("click", () => {
+        const p = $("proto-panel");
+        const open = p.hidden;
+        p.hidden = !open;
+        $("proto-fab").setAttribute("aria-expanded", open ? "true" : "false");
+      });
+      $("proto-close").addEventListener("click", () => {
+        $("proto-panel").hidden = true;
+        $("proto-fab").setAttribute("aria-expanded", "false");
+      });
+
+      document.querySelectorAll("[data-ptab]").forEach((tab) => {
+        tab.addEventListener("click", () => {
+          const t = tab.getAttribute("data-ptab");
+          document.querySelectorAll("[data-ptab]").forEach((x) => x.classList.toggle("is-active", x === tab));
+          $("tab-combo").hidden = t !== "combo";
+          $("tab-pc").hidden = t !== "pc";
+          $("tab-ipad").hidden = t !== "ipad";
+        });
+      });
+
+      document.querySelectorAll("[data-pc-state]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const st = btn.getAttribute("data-pc-state");
+          postTo(pcFrame, { type: "set-state", state: st });
+          if (layoutMode === "ipad") document.querySelector("[data-layout='split']").click();
+        });
+      });
+
+      document.querySelectorAll("[data-ipad-state]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const st = btn.getAttribute("data-ipad-state");
+          postTo(ipadFrame, { type: "set-state", state: st });
+          if (layoutMode === "pc") document.querySelector("[data-layout='split']").click();
+        });
+      });
+
+      const comboMap = {
+        onboarding: { pc: "onboarding-download", ipad: "workbench", msg: "已切换: 首次安装引导与工作台" },
+        ready: { pc: "waiting", ipad: "scan", msg: "已切换: 电脑等待连接 + iPad 扫描列表" },
+        confirm: { pc: "request", ipad: "waiting", msg: "已切换: iPad 等待确认 + 电脑端允许卡片" },
+        topmost: { pc: "request-topmost", ipad: "waiting", msg: "已切换: 插件窗口隐藏时的 Windows 置顶弹窗" },
+        connected: { pc: "connected", ipad: "fullscreen", msg: "已切换: 双端已连接全屏扩展桌面" },
+        hud: { pc: "connected", ipad: "fullscreen-controls", msg: "已切换: 全屏副屏 + 三指呼出控制条" }
+      };
+
+      document.querySelectorAll("[data-combo]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const cfg = comboMap[btn.getAttribute("data-combo")];
+          if (!cfg) return;
+          postTo(pcFrame, { type: "set-state", state: cfg.pc });
+          postTo(ipadFrame, { type: "set-state", state: cfg.ipad });
+          showToast(cfg.msg);
+        });
+      });
+
+      // 双端联动通信
+      window.addEventListener("message", (event) => {
+        const d = event.data;
+        if (!d || typeof d !== "object") return;
+
+        if (d.type === "theme-change" && d.theme) {
+          safeSetStorage("qx-proto-theme", d.theme);
+          applyTheme(d.theme);
+          return;
+        }
+
+        if (!syncEnabled) return;
+
+        if (d.source === "ipad") {
+          if (d.type === "request-host") {
+            postTo(pcFrame, { type: "incoming-request", device: d.device, link: d.link });
+            showToast("联动: iPad 发起连接，电脑端已弹出允许请求");
+          } else if (d.type === "connected-host") {
+            postTo(pcFrame, { type: "ipad-connected", device: d.device, link: d.link });
+            showToast("联动: 已信任设备直连成功");
+          } else if (d.type === "disconnected-host" || d.type === "cancelled-wait") {
+            postTo(pcFrame, { type: "ipad-disconnected" });
+            showToast("联动: iPad 端已断开或取消连接");
+          }
+        } else if (d.source === "pc") {
+          if (d.type === "request-resolved") {
+            postTo(ipadFrame, { type: d.approved ? "pc-approved" : "pc-denied" });
+            showToast(d.approved ? "联动: 电脑端已允许，iPad 进入全屏副屏" : "联动: 电脑端已拒绝，iPad 显示被拒绝提示");
+          } else if (d.type === "disconnected") {
+            postTo(ipadFrame, { type: "pc-disconnected" });
+            showToast("联动: 电脑端已断开，iPad 返回扫描列表");
+          }
+        }
+      });
+
+      // iframe 加载完毕后同步当前主题
+      pcFrame.addEventListener("load", () => postTo(pcFrame, { type: "set-theme", theme: themeMode }));
+      ipadFrame.addEventListener("load", () => postTo(ipadFrame, { type: "set-theme", theme: themeMode }));
+
+      if (window.matchMedia) {
+        window.matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => {
+          if (themeMode === "system") applyTheme("system");
+        });
+      }
+
+      window.addEventListener("resize", scaleViewports);
+      if (typeof ResizeObserver === "function") {
+        new ResizeObserver(scaleViewports).observe(stageMain);
+      }
+
+      const savedTheme = safeGetStorage("qx-proto-theme");
+      applyTheme(savedTheme || "system");
+      scaleViewports();
+    })();
+  </script>
+</body>
+</html>

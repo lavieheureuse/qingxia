@@ -1,0 +1,524 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>iPad 副屏 - 轻匣电脑端插件原型</title>
+  <link rel="stylesheet" href="./pc.css">
+  <script src="./pc.js" defer></script>
+</head>
+<body>
+  <svg class="icon-library" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+    <defs>
+      <symbol id="i-monitor" viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="13" rx="2"/><path d="M8 21h8M12 17v4"/></symbol>
+      <symbol id="i-wifi" viewBox="0 0 24 24"><path d="M5 12.6a10 10 0 0 1 14 0M8.5 16.1a5 5 0 0 1 7 0M12 19.5h.01M2 9a15 15 0 0 1 20 0"/></symbol>
+      <symbol id="i-usb" viewBox="0 0 24 24"><path d="M12 3v14M8 7l4-4 4 4M6 12v2a4 4 0 0 0 4 4h4a4 4 0 0 0 4-4v-2"/><circle cx="12" cy="19.5" r="1.5"/></symbol>
+      <symbol id="i-download" viewBox="0 0 24 24"><path d="M12 3v12m-4.5-4.5L12 15l4.5-4.5M4 17v3h16v-3"/></symbol>
+      <symbol id="i-folder" viewBox="0 0 24 24"><path d="M3 7V5h6l2 3h10v11H3V7Z"/></symbol>
+      <symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 3l7 3v5.5c0 4.8-2.9 7.8-7 9.5-4.1-1.7-7-4.7-7-9.5V6l7-3Z"/><path d="m9 12 2.2 2.2L15.5 10"/></symbol>
+      <symbol id="i-alert" viewBox="0 0 24 24"><path d="M12 3 2 20h20L12 3Z"/><path d="M12 9v5m0 3.2v.3"/></symbol>
+      <symbol id="i-check" viewBox="0 0 24 24"><path d="m5 12 4.5 4.5L19 7"/></symbol>
+      <symbol id="i-close" viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></symbol>
+      <symbol id="i-dots" viewBox="0 0 24 24"><circle cx="5" cy="12" r="1.5"/><circle cx="12" cy="12" r="1.5"/><circle cx="19" cy="12" r="1.5"/></symbol>
+      <symbol id="i-sliders" viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h16"/><circle cx="8" cy="6" r="2"/><circle cx="15" cy="12" r="2"/><circle cx="10" cy="18" r="2"/></symbol>
+      <symbol id="i-devices" viewBox="0 0 24 24"><rect x="3" y="5" width="13" height="10" rx="2"/><path d="M7 19h5M18 9h3v10h-5v-2"/></symbol>
+      <symbol id="i-wrench" viewBox="0 0 24 24"><path d="M14.7 6.3a4 4 0 0 0-5.4 5.4L4 17l3 3 5.3-5.3a4 4 0 0 0 5.4-5.4l-2.2 2.2-2.8-2.8 2-2.4Z"/></symbol>
+      <symbol id="i-chevron" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+      <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M20 11a8 8 0 0 0-14.6-4M20 4v5h-5M4 13a8 8 0 0 0 14.6 4M4 20v-5h5"/></symbol>
+      <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M4.9 4.9l1.4 1.4m11.4 11.4 1.4 1.4M2 12h2m16 0h2M4.9 19.1l1.4-1.4m11.4-11.4 1.4-1.4"/></symbol>
+      <symbol id="i-moon" viewBox="0 0 24 24"><path d="M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5Z"/></symbol>
+      <symbol id="i-power" viewBox="0 0 24 24"><path d="M12 3v8M6.4 6.4a8 8 0 1 0 11.2 0"/></symbol>
+      <symbol id="i-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 10v6m0-9.5v.5"/></symbol>
+      <symbol id="i-trash" viewBox="0 0 24 24"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/></symbol>
+    </defs>
+  </svg>
+
+  <div class="plugin-window" id="plugin-window">
+    <!-- 轻匣插件宿主栏 -->
+    <header class="host-bar" aria-label="轻匣插件标题栏">
+      <div class="host-bar-left">
+        <span class="host-pill">
+          <span class="host-pill-mark" aria-hidden="true">
+            <svg class="icon"><use href="#i-monitor"/></svg>
+          </span>
+          <span>轻匣 · iPad 副屏</span>
+        </span>
+        <span class="host-hint-pill" id="bg-status-pill">后台运行: 已关闭</span>
+      </div>
+      <div class="host-bar-right">
+        <button id="pc-theme-btn" class="host-menu-btn" type="button" title="切换浅色或深色主题" aria-label="切换浅色或深色主题">
+          <svg class="icon"><use id="pc-theme-icon" href="#i-moon"/></svg>
+        </button>
+        <button id="host-menu-btn" class="host-menu-btn" type="button" aria-expanded="false" aria-controls="host-popover" title="插件右上角菜单" aria-label="插件右上角菜单">
+          <svg class="icon"><use href="#i-dots"/></svg>
+          <span id="host-menu-dot" class="host-badge-dot" hidden></span>
+        </button>
+        <div id="host-popover" class="host-popover" hidden role="menu">
+          <div class="host-popover-title">轻匣插件选项</div>
+          <button id="toggle-bg-run" class="host-menu-item" type="button" role="menuitemcheckbox" aria-checked="false">
+            <span>
+              <strong>后台运行</strong>
+              <span class="host-menu-sub">关闭插件窗口后保持副屏连接可用</span>
+            </span>
+            <span id="bg-check-box" class="menu-check" aria-hidden="true">
+              <svg class="icon"><use href="#i-check"/></svg>
+            </span>
+          </button>
+        </div>
+      </div>
+    </header>
+
+    <div class="plugin-scroll" id="plugin-scroll">
+      <div class="app-shell">
+        <header class="app-header">
+          <div class="brand">
+            <div class="brand-logo" aria-hidden="true">
+              <svg class="icon"><use href="#i-monitor"/></svg>
+            </div>
+            <div class="brand-text">
+              <h1>iPad 副屏</h1>
+              <p>将 iPad 作为 Windows 扩展显示器 · 低延迟加密串流</p>
+            </div>
+          </div>
+          <div class="header-right">
+            <span id="kernel-chip" class="chip chip-muted">内核未就绪</span>
+            <span id="phase-badge" class="phase-badge is-waiting" role="status" aria-live="polite">
+              <span class="status-dot" aria-hidden="true"></span>
+              <span id="phase-badge-text">等待连接</span>
+            </span>
+          </div>
+        </header>
+
+        <!-- 后台运行常驻提示条 -->
+        <div id="bg-notice" class="notice notice-info" role="note">
+          <div class="notice-main">
+            <svg class="icon" aria-hidden="true"><use href="#i-info"/></svg>
+            <span>关闭插件窗口后仍想连接，请在右上角菜单开启后台运行</span>
+          </div>
+          <button id="locate-menu-btn" class="notice-link" type="button">定位右上角菜单</button>
+        </div>
+
+        <main id="main">
+          <!-- 首次引导（三步） -->
+          <section id="onboarding-section" class="surface onboarding-card" aria-label="首次使用引导" hidden>
+            <div class="stepper" role="list">
+              <div class="step-item" id="step-1" role="listitem">
+                <span class="step-num" id="step-1-num">1</span>
+                <div class="step-meta">
+                  <div class="step-title">下载推流内核</div>
+                  <div class="step-sub">校验安装包与 FFmpeg 组件</div>
+                </div>
+              </div>
+              <div class="step-item" id="step-2" role="listitem">
+                <span class="step-num" id="step-2-num">2</span>
+                <div class="step-meta">
+                  <div class="step-title">安装虚拟显示器驱动</div>
+                  <div class="step-sub">一次性管理员授权</div>
+                </div>
+              </div>
+              <div class="step-item" id="step-3" role="listitem">
+                <span class="step-num" id="step-3-num">3</span>
+                <div class="step-meta">
+                  <div class="step-title">完成，等待连接</div>
+                  <div class="step-sub">启动服务并开放发现</div>
+                </div>
+              </div>
+            </div>
+
+            <!-- 第 1 步：下载内核 -->
+            <div id="onboard-step-download" class="onboard-body" hidden>
+              <h2>正在下载推流内核</h2>
+              <p class="onboard-desc">首次使用需从发布源获取 qx-host.exe、FFmpeg 运行库与虚拟显示器驱动包，下载后自动进行 SHA-256 校验。</p>
+              <div class="progress-box">
+                <div class="progress-top">
+                  <span id="dl-label" class="mono">qx-second-screen-core-v0.3.6-win-x64.zip</span>
+                  <span id="dl-percent" class="mono tabular">64% · 28.4 / 44.2 MB</span>
+                </div>
+                <div class="progress-bar">
+                  <div id="dl-fill" class="progress-fill" style="width: 64%"></div>
+                </div>
+              </div>
+              <div id="dl-error-box" class="inline-alert is-error" hidden>
+                <svg class="icon" aria-hidden="true"><use href="#i-alert"/></svg>
+                <div>
+                  <strong>下载失败: 连接 GitHub Release 超时</strong>
+                  <div>请检查网络代理后重试，或手动导入已提前下载好的本地压缩包。</div>
+                </div>
+              </div>
+              <div class="btn-row">
+                <button id="dl-primary-btn" class="button button-primary" type="button">
+                  <svg class="icon" aria-hidden="true"><use href="#i-check"/></svg>
+                  <span id="dl-primary-label">模拟下载完成</span>
+                </button>
+                <button id="dl-pick-local-btn" class="button button-secondary" type="button">
+                  <svg class="icon" aria-hidden="true"><use href="#i-folder"/></svg>
+                  <span>选择本地压缩包</span>
+                </button>
+                <button id="dl-fail-btn" class="button button-secondary" type="button">模拟下载失败</button>
+              </div>
+            </div>
+
+            <!-- 第 2 步：安装虚拟显示器驱动 -->
+            <div id="onboard-step-driver" class="onboard-body" hidden>
+              <h2>安装虚拟显示器驱动</h2>
+              <p class="onboard-desc">点击“安装驱动”后，Windows 会弹出一次管理员授权（UAC），用于安装 VDD 驱动、注册按需启停计划任务及添加防火墙放行规则。以后每次连接副屏不再弹窗。</p>
+              <div class="inline-alert is-info">
+                <svg class="icon" aria-hidden="true"><use href="#i-shield"/></svg>
+                <div>仅在本次安装时申请一次管理员权限；日常推流服务以当前普通用户身份运行。</div>
+              </div>
+              <div id="uac-cancel-box" class="inline-alert is-warn" hidden>
+                <svg class="icon" aria-hidden="true"><use href="#i-alert"/></svg>
+                <div>未完成管理员授权（已取消 UAC）。请点击“安装驱动”重新确认。</div>
+              </div>
+              <div class="btn-row">
+                <button id="install-driver-btn" class="button button-primary" type="button">
+                  <svg class="icon" aria-hidden="true"><use href="#i-shield"/></svg>
+                  <span>安装驱动</span>
+                </button>
+                <button id="simulate-uac-cancel-btn" class="button button-secondary" type="button">模拟取消授权</button>
+              </div>
+            </div>
+
+            <!-- 第 3 步：完成，等待连接 -->
+            <div id="onboard-step-done" class="onboard-body" hidden>
+              <h2>初始化完成，已就绪</h2>
+              <p class="onboard-desc">推流内核与虚拟显示器驱动均已安装就绪，现在可以打开 iPad 上的 iostool 发起连接。</p>
+              <dl class="summary-grid">
+                <div class="summary-tile">
+                  <dt>推流内核</dt>
+                  <dd class="mono">v0.3.6-qx.1</dd>
+                </div>
+                <div class="summary-tile">
+                  <dt>编码显卡</dt>
+                  <dd>RTX 4060 Ti</dd>
+                </div>
+                <div class="summary-tile">
+                  <dt>主机指纹</dt>
+                  <dd class="mono">QX-9A4F-21C8</dd>
+                </div>
+              </dl>
+              <div class="btn-row">
+                <button id="finish-onboard-btn" class="button button-primary" type="button">
+                  <svg class="icon" aria-hidden="true"><use href="#i-check"/></svg>
+                  <span>进入副屏主页</span>
+                </button>
+              </div>
+            </div>
+          </section>
+
+          <!-- 插件内连接请求确认卡片 -->
+          <section id="request-card" class="surface request-card" aria-label="连接确认请求" hidden>
+            <div class="request-head">
+              <div class="request-main">
+                <div class="request-icon" aria-hidden="true">
+                  <svg class="icon"><use href="#i-devices"/></svg>
+                </div>
+                <div>
+                  <h2 class="request-title" id="req-title">允许「小明的 iPad」连接为副屏？</h2>
+                  <p class="request-sub" id="req-meta">连接方式: Wi-Fi 5GHz · 公钥指纹: ED25-7C3A-91B4 · 允许后将记住此设备</p>
+                </div>
+              </div>
+              <span class="countdown-pill tabular">
+                <span>剩余</span>
+                <span id="req-countdown" class="mono">60</span>
+                <span>秒</span>
+              </span>
+            </div>
+            <div class="request-actions">
+              <button id="preview-topmost-btn" class="button button-secondary button-sm" type="button">查看窗口隐藏时的置顶弹窗</button>
+              <div class="btn-row" style="margin-top: 0;">
+                <button id="req-deny-btn" class="button button-secondary" type="button">拒绝</button>
+                <button id="req-allow-btn" class="button button-primary" type="button">
+                  <svg class="icon" aria-hidden="true"><use href="#i-check"/></svg>
+                  <span>允许</span>
+                </button>
+              </div>
+            </div>
+          </section>
+
+          <!-- 主状态卡（等待连接 / 已连接） -->
+          <section id="status-card" class="surface status-card" aria-labelledby="status-heading" hidden>
+            <div class="status-head">
+              <div class="status-main">
+                <span id="status-indicator" class="status-indicator is-waiting" aria-hidden="true"></span>
+                <div class="status-text">
+                  <div class="status-title-row">
+                    <h2 id="status-heading" class="status-title">等待 iPad 连接</h2>
+                    <span id="host-name-chip" class="chip chip-muted mono">DESKTOP-WORK01</span>
+                    <span id="usb-chip" class="chip chip-ok">USB 就绪</span>
+                  </div>
+                  <p id="status-subtitle" class="status-subtitle">在 iPad 的 iostool 里打开「副屏」即可看到这台电脑</p>
+                </div>
+              </div>
+              <div class="status-actions">
+                <button id="sim-request-btn" class="button button-primary" type="button">
+                  <svg class="icon" aria-hidden="true"><use href="#i-devices"/></svg>
+                  <span>模拟收到连接请求</span>
+                </button>
+                <button id="toggle-usb-btn" class="button button-secondary" type="button">切换 USB 状态</button>
+                <button id="disconnect-btn" class="button button-danger" type="button" hidden>
+                  <svg class="icon" aria-hidden="true"><use href="#i-power"/></svg>
+                  <span>断开</span>
+                </button>
+              </div>
+            </div>
+
+            <!-- 等待连接时的链路详情 -->
+            <dl id="waiting-facts" class="channel-grid">
+              <div class="fact-tile">
+                <dt>本机显示名称</dt>
+                <dd class="mono">DESKTOP-WORK01</dd>
+                <span class="fact-sub mono">指纹 QX-9A4F-21C8</span>
+              </div>
+              <div class="fact-tile">
+                <dt>Wi-Fi 局域网发现</dt>
+                <dd>
+                  <svg class="icon" aria-hidden="true"><use href="#i-wifi"/></svg>
+                  <span>可用</span>
+                </dd>
+                <span class="fact-sub">mDNS 已广播，同一局域网点选即连</span>
+              </div>
+              <div class="fact-tile">
+                <dt>USB 数据线连接</dt>
+                <dd id="usb-status-value">
+                  <svg class="icon" aria-hidden="true"><use href="#i-usb"/></svg>
+                  <span id="usb-status-text">可用</span>
+                </dd>
+                <span id="usb-status-sub" class="fact-sub">Apple Mobile Device 服务已运行</span>
+              </div>
+            </dl>
+
+            <!-- 已连接时的实时指标 -->
+            <dl id="connected-metrics" class="metrics-grid" hidden>
+              <div class="metric-tile">
+                <dt>已连接设备</dt>
+                <dd id="conn-device">小明的 iPad</dd>
+                <span id="conn-link" class="metric-sub">Wi-Fi 5GHz · ChaCha20 加密</span>
+              </div>
+              <div class="metric-tile">
+                <dt>扩展屏分辨率</dt>
+                <dd class="mono tabular">2360 × 1640</dd>
+                <span class="metric-sub">虚拟副屏 · 原生比例</span>
+              </div>
+              <div class="metric-tile">
+                <dt>实时帧率</dt>
+                <dd id="conn-fps" class="mono tabular">59.8 fps</dd>
+                <span id="conn-codec" class="metric-sub">H.264 硬件编码</span>
+              </div>
+              <div class="metric-tile">
+                <dt>实时码率</dt>
+                <dd id="conn-bitrate" class="mono tabular">18.4 Mbps</dd>
+                <span id="conn-cap" class="metric-sub">上限 50 Mbps</span>
+              </div>
+            </dl>
+          </section>
+
+          <!-- 设置面板 -->
+          <details id="section-settings" class="surface settings-panel" open>
+            <summary>
+              <span class="summary-icon" aria-hidden="true"><svg class="icon"><use href="#i-sliders"/></svg></span>
+              <span class="summary-text">
+                <span class="summary-title">推流与显示设置</span>
+                <span id="settings-summary" class="summary-meta">60 fps · H.264 · 码率上限 50 Mbps</span>
+              </span>
+              <svg class="icon summary-chevron" aria-hidden="true"><use href="#i-chevron"/></svg>
+            </summary>
+            <div class="panel-body">
+              <div class="settings-grid">
+                <div class="setting-item">
+                  <span class="setting-label">目标帧率</span>
+                  <div class="seg-group" role="group" aria-label="目标帧率">
+                    <button id="fps-60-btn" class="seg-btn is-active" type="button" data-fps="60">60 fps</button>
+                    <button id="fps-120-btn" class="seg-btn" type="button" data-fps="120">120 fps</button>
+                  </div>
+                  <span class="setting-help">修改后对下次连接生效</span>
+                </div>
+                <div class="setting-item">
+                  <span class="setting-label">编码格式</span>
+                  <label class="switch-field">
+                    <input id="hevc-toggle" type="checkbox">
+                    <span class="switch-track" aria-hidden="true"></span>
+                    <span>偏好 HEVC</span>
+                  </label>
+                  <span class="setting-help">关闭时默认使用高兼容 H.264</span>
+                </div>
+                <div class="setting-item">
+                  <span class="setting-label">码率上限</span>
+                  <div class="range-row">
+                    <input id="bitrate-slider" type="range" min="4" max="50" step="2" value="50" aria-label="码率上限">
+                    <span id="bitrate-val" class="range-val mono tabular">50 Mbps</span>
+                  </div>
+                  <span class="setting-help">范围 4 至 50 Mbps</span>
+                </div>
+              </div>
+              <div class="inline-alert is-info" style="margin-top: 12px;">
+                <svg class="icon" aria-hidden="true"><use href="#i-info"/></svg>
+                <div>副屏缩放建议设为 200%（Windows 设置 &gt; 系统 &gt; 显示），界面文字清晰度更接近原生 Retina。</div>
+              </div>
+            </div>
+          </details>
+
+          <!-- 已信任设备列表 -->
+          <section id="section-trusted" class="surface panel-card" aria-labelledby="trusted-heading">
+            <div class="panel-head">
+              <div>
+                <h2 id="trusted-heading">已信任设备</h2>
+                <p class="panel-sub">已允许的 iPad 下次可直接连入，移除后需要重新点击允许。</p>
+              </div>
+              <span id="trusted-count-chip" class="chip chip-muted tabular">2 台设备</span>
+            </div>
+            <div class="table-wrap" id="trusted-table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>设备名称</th>
+                    <th>首次允许时间</th>
+                    <th>最近连接</th>
+                    <th class="col-right">操作</th>
+                  </tr>
+                </thead>
+                <tbody id="trusted-tbody"></tbody>
+              </table>
+            </div>
+            <div id="trusted-empty" class="empty-state" hidden>
+              <svg class="icon" style="width: 24px; height: 24px;" aria-hidden="true"><use href="#i-devices"/></svg>
+              <strong>暂无已信任设备</strong>
+              <p>当有 iPad 首次发起副屏连接并在电脑端点击“允许”后，会记录在这里。</p>
+              <button id="restore-trusted-btn" class="button button-secondary button-sm" type="button">恢复示例设备</button>
+            </div>
+          </section>
+
+          <!-- 维护 -->
+          <details id="section-maintenance" class="surface settings-panel">
+            <summary>
+              <span class="summary-icon" aria-hidden="true"><svg class="icon"><use href="#i-wrench"/></svg></span>
+              <span class="summary-text">
+                <span class="summary-title">维护与排障</span>
+                <span class="summary-meta">内核 v0.3.6-qx.1 · 虚拟显示器驱动已安装</span>
+              </span>
+              <svg class="icon summary-chevron" aria-hidden="true"><use href="#i-chevron"/></svg>
+            </summary>
+            <div class="panel-body">
+              <div class="maint-grid">
+                <div class="maint-item">
+                  <div>
+                    <h3>内核版本管理</h3>
+                    <p>当前版本 v0.3.6-qx.1，仅从轻匣发布源检查更新。</p>
+                  </div>
+                  <button id="check-update-btn" class="button button-secondary" type="button">
+                    <svg class="icon" aria-hidden="true"><use href="#i-refresh"/></svg>
+                    <span>检查内核更新</span>
+                  </button>
+                </div>
+                <div class="maint-item">
+                  <div>
+                    <h3>虚拟显示器驱动</h3>
+                    <p>卸载 VDD 驱动、清理计划任务并移除防火墙规则。</p>
+                  </div>
+                  <button id="uninstall-driver-btn" class="button button-danger-ghost" type="button">
+                    <svg class="icon" aria-hidden="true"><use href="#i-trash"/></svg>
+                    <span>卸载驱动</span>
+                  </button>
+                </div>
+                <div class="maint-item">
+                  <div>
+                    <h3>本地运行日志</h3>
+                    <p>仅保存于本机 plugin-data 目录，不自动上传。</p>
+                  </div>
+                  <button id="open-logs-btn" class="button button-secondary" type="button">
+                    <svg class="icon" aria-hidden="true"><use href="#i-folder"/></svg>
+                    <span>打开日志目录</span>
+                  </button>
+                </div>
+              </div>
+            </div>
+          </details>
+        </main>
+      </div>
+    </div>
+
+    <!-- Windows 原生置顶小对话框模拟层（窗口隐藏时由程序自己弹出） -->
+    <div id="topmost-overlay" class="topmost-overlay" hidden aria-label="Windows 置顶连接确认对话框">
+      <div class="topmost-context-note">模拟场景: 轻匣插件窗口已隐藏，由后台推流进程自行弹出的 Windows 置顶小对话框</div>
+      <div class="win-dialog" role="dialog" aria-labelledby="win-dialog-title">
+        <div class="win-titlebar">
+          <span class="win-title-left">
+            <svg class="icon" aria-hidden="true"><use href="#i-monitor"/></svg>
+            <span>轻匣副屏安全确认</span>
+          </span>
+          <button id="win-close-btn" class="win-close-btn" type="button" title="拒绝并关闭" aria-label="拒绝并关闭">
+            <svg class="icon"><use href="#i-close"/></svg>
+          </button>
+        </div>
+        <div class="win-body">
+          <h2 id="win-dialog-title">允许「小明的 iPad」连接为副屏？</h2>
+          <p>该设备将作为扩展显示器接收此电脑的副屏画面并发送触控与键盘输入。确认允许后将自动记住该设备。</p>
+          <div class="win-meta">
+            <span>连接链路: <strong id="win-link-type">Wi-Fi 5GHz</strong></span>
+            <span>指纹: <strong class="mono">ED25-7C3A-91B4</strong></span>
+          </div>
+          <div class="win-timer-track" aria-hidden="true">
+            <div id="win-timer-fill" class="win-timer-fill" style="width: 100%"></div>
+          </div>
+        </div>
+        <div class="win-footer">
+          <span class="mono tabular" style="font-size: 12px; color: var(--ink-2);">
+            将在 <strong id="win-countdown">60</strong> 秒后自动拒绝
+          </span>
+          <div class="btn-row" style="margin-top: 0;">
+            <button id="win-deny-btn" class="button button-secondary" type="button">拒绝</button>
+            <button id="win-allow-btn" class="button button-primary" type="button">允许</button>
+          </div>
+        </div>
+      </div>
+      <button id="exit-topmost-btn" class="button button-secondary button-sm" type="button">返回插件内视图</button>
+    </div>
+
+    <div id="pc-toast" class="toast-float" role="status" aria-live="polite" hidden></div>
+
+    <dialog id="pc-dialog">
+      <h2 id="pc-dialog-title">确认操作</h2>
+      <p id="pc-dialog-msg"></p>
+      <div class="dialog-actions">
+        <button id="pc-dialog-cancel" class="button button-secondary" type="button">取消</button>
+        <button id="pc-dialog-confirm" class="button button-danger" type="button">确认</button>
+      </div>
+    </dialog>
+  </div>
+
+  <!-- 独立打开时的右下角状态切换面板 -->
+  <aside id="proto-switcher" class="proto-switcher" aria-label="原型状态切换面板">
+    <div id="proto-panel" class="proto-panel" hidden>
+      <div class="proto-panel-head">
+        <strong>电脑端状态切换</strong>
+        <button id="proto-close" class="button button-secondary button-sm" type="button">收起</button>
+      </div>
+      <div class="proto-group-title">首次引导（三步）</div>
+      <div class="proto-btn-grid">
+        <button class="proto-state-btn" type="button" data-state="onboarding-download">1. 下载内核</button>
+        <button class="proto-state-btn" type="button" data-state="onboarding-download-error">1b. 下载失败</button>
+        <button class="proto-state-btn" type="button" data-state="onboarding-driver">2. 安装驱动</button>
+        <button class="proto-state-btn" type="button" data-state="onboarding-done">3. 引导完成</button>
+      </div>
+      <div class="proto-group-title">运行与连接流程</div>
+      <div class="proto-btn-grid">
+        <button class="proto-state-btn" type="button" data-state="waiting">等待连接(USB可用)</button>
+        <button class="proto-state-btn" type="button" data-state="waiting-no-usb">等待(USB不可用)</button>
+        <button class="proto-state-btn" type="button" data-state="request">插件内确认卡</button>
+        <button class="proto-state-btn" type="button" data-state="request-topmost">置顶小对话框</button>
+        <button class="proto-state-btn" type="button" data-state="connected">已连接实时指标</button>
+      </div>
+      <div class="proto-group-title">主界面模块定位</div>
+      <div class="proto-btn-grid">
+        <button class="proto-state-btn" type="button" data-state="settings">设置区块</button>
+        <button class="proto-state-btn" type="button" data-state="trusted">已信任设备</button>
+        <button class="proto-state-btn" type="button" data-state="maintenance">维护与排障</button>
+      </div>
+    </div>
+    <button id="proto-fab" class="proto-fab" type="button" aria-expanded="false">
+      <svg class="icon" aria-hidden="true"><use href="#i-sliders"/></svg>
+      <span>状态切换</span>
+    </button>
+  </aside>
+</body>
+</html>
