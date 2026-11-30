@@ -1,6 +1,7 @@
 'use strict';
 let entries = [];
 let editing = null, selected = null, shown = new Set(), group = '';
+function saveGroup(value) { try { window.passwordBox?.setSelectedGroup?.(value); } catch (_) {} }
 const $ = selector => document.querySelector(selector);
 const esc = value => String(value ?? '').replace(/[&<>"']/g, char => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[char]));
 function toast(message) { const node = $('#toast'); node.textContent = message; node.classList.add('show'); clearTimeout(toast.timer); toast.timer = setTimeout(() => node.classList.remove('show'), 2200); }
@@ -17,7 +18,7 @@ $('#confirm-close').onclick = $('#confirm-cancel').onclick = () => $('#confirm-d
 $('#confirm-accept').onclick = () => $('#confirm-dialog').close('confirm');
 function render() {
   const groups = [...new Set(entries.map(x => x.group).filter(Boolean))].sort();
-  if (group && !groups.includes(group)) group = '';
+  if (group && !groups.includes(group)) { group = ''; saveGroup(''); }
   $('#group-label').textContent = group || '全部分组';
   $('#group-options').innerHTML = ['', ...groups].map(x => `<button type="button" data-group="${esc(x)}" class="${x === group ? 'active' : ''}" aria-pressed="${x === group}">${esc(x || '全部分组')}</button>`).join('');
   const query = $('#search').value.trim().toLowerCase();
@@ -48,7 +49,7 @@ $('#close').onclick = $('#cancel').onclick = () => $('#editor').close();
 $('#search').oninput = render;
 function setGroupOpen(open) { $('#group-options').hidden = !open; $('#group-toggle').setAttribute('aria-expanded', String(open)); }
 $('#group-toggle').onclick = () => setGroupOpen($('#group-options').hidden);
-$('#group-options').onclick = event => { const button = event.target.closest('[data-group]'); if (!button) return; group = button.dataset.group; setGroupOpen(false); render(); $('#group-toggle').focus(); };
+$('#group-options').onclick = event => { const button = event.target.closest('[data-group]'); if (!button) return; group = button.dataset.group; saveGroup(group); setGroupOpen(false); render(); $('#group-toggle').focus(); };
 document.addEventListener('click', event => { if (!$('#group').contains(event.target)) setGroupOpen(false); });
 $('#group').addEventListener('keydown', event => { if (event.key === 'Escape' && !$('#group-options').hidden) { event.preventDefault(); setGroupOpen(false); $('#group-toggle').focus(); } });
 $('#about').onclick = () => toast('密码数据加密保存在本机。');
@@ -90,6 +91,7 @@ $('#rows').onclick = async event => {
 };
 try {
   if (!window.passwordBox) throw new Error('请通过个人工具箱打开密码盒插件。');
+  group = window.passwordBox.getSelectedGroup?.() || '';
   const mode = window.passwordBox.mode();
   const exists = mode !== 'new';
   if (mode === 'windows') { entries = window.passwordBox.unlock(); render(); }

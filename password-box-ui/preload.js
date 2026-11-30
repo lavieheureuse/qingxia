@@ -7,6 +7,7 @@
   const host = typeof utools !== 'undefined' ? utools : window.utools;
   const directory = path.join(host.getPath('userData'), 'password-box');
   const file = path.join(directory, 'vault.json');
+  const prefsFile = path.join(directory, 'prefs.json');
   let key = null, salt = null, protectedKey = null;
   function derive(password, value) { return crypto.scryptSync(password, value, 32); }
   function protectKey(value, decrypt) {
@@ -30,6 +31,27 @@
     const temp = path.join(directory, `vault-${crypto.randomUUID()}.tmp`);
     try { fs.writeFileSync(temp, data, {flag:'wx',mode:0o600}); fs.renameSync(temp, file); }
     catch (error) { try { fs.unlinkSync(temp); } catch (_) {} throw new Error(`保存失败，原数据未更改：${error.message}`); }
+  }
+  function getSelectedGroup() {
+    try {
+      const prefs = JSON.parse(fs.readFileSync(prefsFile, 'utf8'));
+      return prefs && typeof prefs.group === 'string' ? prefs.group.trim().slice(0, 50) : '';
+    } catch (_) {
+      return '';
+    }
+  }
+  function setSelectedGroup(value) {
+    const next = typeof value === 'string' ? value.trim().slice(0, 50) : '';
+    fs.mkdirSync(directory, { recursive: true });
+    const temp = path.join(directory, `prefs-${crypto.randomUUID()}.tmp`);
+    try {
+      fs.writeFileSync(temp, JSON.stringify({ group: next }), { encoding: 'utf8', flag: 'wx', mode: 0o600 });
+      fs.renameSync(temp, prefsFile);
+      return next;
+    } catch (error) {
+      try { fs.unlinkSync(temp); } catch (_) {}
+      throw error;
+    }
   }
   window.passwordBox = Object.freeze({
     mode: () => !fs.existsSync(file) ? 'new' : JSON.parse(fs.readFileSync(file, 'utf8')).version === 2 ? 'windows' : 'password',
@@ -92,6 +114,8 @@
         return result;
       });
     },
+    getSelectedGroup,
+    setSelectedGroup,
     copy: text => host.copyText(text),
     hide: () => typeof host.hideMainWindow === 'function' ? !!host.hideMainWindow(true) : false
   });
