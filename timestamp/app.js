@@ -66,48 +66,247 @@ $('stamp').addEventListener('input', update);
 const pad = n => String(n).padStart(2, '0');
 function nowDraft() { const p = parts(Date.now()); return { year: +p.year, month: +p.month, day: +p.day, hour: +p.hour, minute: +p.minute, second: +p.second }; }
 function draftValue() { return `${String(draft.year).padStart(4, '0')}-${pad(draft.month)}-${pad(draft.day)}T${pad(draft.hour)}:${pad(draft.minute)}:${pad(draft.second)}`; }
-function renderCalendar() {
-  $('month-label').textContent = `${draft.year} 年 ${draft.month} 月`;
-  const start = new Date(0); start.setUTCFullYear(draft.year, draft.month - 1, 1); start.setUTCHours(0, 0, 0, 0);
-  const days = new Date(start); days.setUTCMonth(days.getUTCMonth() + 1); days.setUTCDate(0);
-  const today = nowDraft(), grid = $('calendar'); grid.replaceChildren();
-  for (let i = 0; i < (start.getUTCDay() + 6) % 7; i++) { const blank = document.createElement('span'); blank.className = 'empty'; grid.append(blank); }
-  for (let day = 1; day <= days.getUTCDate(); day++) {
-    const button = document.createElement('button'); button.type = 'button'; button.textContent = day;
-    button.setAttribute('aria-label', `${draft.year}年${draft.month}月${day}日`);
-    if (day === draft.day) { button.classList.add('selected'); button.setAttribute('aria-pressed', 'true'); }
-    if (day === today.day && draft.month === today.month && draft.year === today.year) button.classList.add('today');
-    button.addEventListener('click', () => { draft.day = day; renderCalendar(); }); grid.append(button);
+const MIN_YEAR = 100, MAX_YEAR = 9999;
+let pickerView = 'day', yearPage = 2020;
+function daysInMonth(year, month) {
+  const d = new Date(0);
+  d.setUTCFullYear(year, month, 0);
+  return d.getUTCDate();
+}
+function clampDay(year, month, day) {
+  return Math.min(day, daysInMonth(year, month));
+}
+function scrollTimeSelects() {
+  for (const id of ['hours', 'minutes', 'seconds']) $(id).selectedOptions[0]?.scrollIntoView({ block: 'nearest' });
+}
+function renderDayGrid() {
+  const start = new Date(0);
+  start.setUTCFullYear(draft.year, draft.month - 1, 1);
+  start.setUTCHours(0, 0, 0, 0);
+  const leading = (start.getUTCDay() + 6) % 7;
+  const currDays = daysInMonth(draft.year, draft.month);
+  const prevMonth = draft.month === 1 ? 12 : draft.month - 1;
+  const prevYear = draft.month === 1 ? draft.year - 1 : draft.year;
+  const prevDays = prevYear >= MIN_YEAR ? daysInMonth(prevYear, prevMonth) : 0;
+  const nextMonth = draft.month === 12 ? 1 : draft.month + 1;
+  const nextYear = draft.month === 12 ? draft.year + 1 : draft.year;
+  const today = nowDraft(), grid = $('calendar');
+  grid.replaceChildren();
+  for (let i = leading - 1; i >= 0; i--) {
+    if (prevYear < MIN_YEAR) {
+      const blank = document.createElement('span');
+      blank.className = 'empty';
+      grid.append(blank);
+    } else {
+      const day = prevDays - i;
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'outside';
+      button.textContent = day;
+      button.setAttribute('aria-label', `${prevYear}年${prevMonth}月${day}日`);
+      button.addEventListener('click', () => {
+        draft.year = prevYear;
+        draft.month = prevMonth;
+        draft.day = day;
+        renderPicker();
+      });
+      grid.append(button);
+    }
   }
-  $('hours').value = pad(draft.hour); $('minutes').value = pad(draft.minute); $('seconds').value = pad(draft.second);
+  for (let day = 1; day <= currDays; day++) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.dataset.day = String(day);
+    button.textContent = day;
+    button.setAttribute('aria-label', `${draft.year}年${draft.month}月${day}日`);
+    if (day === draft.day) {
+      button.classList.add('selected');
+      button.setAttribute('aria-pressed', 'true');
+    }
+    if (day === today.day && draft.month === today.month && draft.year === today.year) button.classList.add('today');
+    button.addEventListener('click', () => {
+      draft.day = day;
+      grid.querySelectorAll('button[data-day]').forEach(b => {
+        const active = +b.dataset.day === day;
+        b.classList.toggle('selected', active);
+        if (active) b.setAttribute('aria-pressed', 'true');
+        else b.removeAttribute('aria-pressed');
+      });
+    });
+    grid.append(button);
+  }
+  const trailing = 42 - leading - currDays;
+  for (let day = 1; day <= trailing; day++) {
+    if (nextYear > MAX_YEAR) {
+      const blank = document.createElement('span');
+      blank.className = 'empty';
+      grid.append(blank);
+    } else {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'outside';
+      button.textContent = day;
+      button.setAttribute('aria-label', `${nextYear}年${nextMonth}月${day}日`);
+      button.addEventListener('click', () => {
+        draft.year = nextYear;
+        draft.month = nextMonth;
+        draft.day = day;
+        renderPicker();
+      });
+      grid.append(button);
+    }
+  }
+}
+function renderMonthGrid() {
+  const today = nowDraft(), grid = $('month-view');
+  grid.replaceChildren();
+  for (let month = 1; month <= 12; month++) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.textContent = `${month} 月`;
+    button.setAttribute('aria-label', `${draft.year}年${month}月`);
+    if (month === draft.month) {
+      button.classList.add('selected');
+      button.setAttribute('aria-pressed', 'true');
+    }
+    if (month === today.month && draft.year === today.year) button.classList.add('today');
+    button.addEventListener('click', () => {
+      draft.month = month;
+      draft.day = clampDay(draft.year, draft.month, draft.day);
+      pickerView = 'day';
+      renderPicker();
+    });
+    grid.append(button);
+  }
+}
+function renderYearGrid() {
+  const today = nowDraft(), grid = $('year-view');
+  grid.replaceChildren();
+  for (let i = -1; i <= 10; i++) {
+    const year = yearPage + i;
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.textContent = year >= MIN_YEAR && year <= MAX_YEAR ? String(year) : '';
+    if (i === -1 || i === 10) button.classList.add('outside');
+    if (year < MIN_YEAR || year > MAX_YEAR) {
+      button.disabled = true;
+    } else {
+      button.setAttribute('aria-label', `${year}年`);
+      if (year === draft.year) {
+        button.classList.add('selected');
+        button.setAttribute('aria-pressed', 'true');
+      }
+      if (year === today.year) button.classList.add('today');
+      button.addEventListener('click', () => {
+        draft.year = year;
+        draft.day = clampDay(draft.year, draft.month, draft.day);
+        pickerView = 'day';
+        renderPicker();
+      });
+    }
+    grid.append(button);
+  }
+}
+function renderPicker() {
+  const isDay = pickerView === 'day', isMonth = pickerView === 'month', isYear = pickerView === 'year';
+  $('day-view').hidden = !isDay;
+  $('month-view').hidden = !isMonth;
+  $('year-view').hidden = !isYear;
+  $('pick-year').textContent = isYear ? `${yearPage} - ${Math.min(MAX_YEAR, yearPage + 9)} 年` : `${draft.year} 年`;
+  $('pick-year').setAttribute('aria-expanded', String(isYear));
+  $('pick-month').hidden = isYear;
+  $('pick-month').textContent = `${draft.month} 月`;
+  $('pick-month').setAttribute('aria-expanded', String(isMonth));
+  for (const id of ['prev-month', 'next-month']) {
+    const btn = $(id);
+    btn.classList.toggle('nav-hidden', !isDay);
+    btn.disabled = !isDay;
+    btn.tabIndex = isDay ? 0 : -1;
+    btn.setAttribute('aria-hidden', String(!isDay));
+  }
+  $('prev-year').setAttribute('aria-label', isYear ? '上十年' : '上一年');
+  $('prev-year').title = isYear ? '上十年' : '上一年';
+  $('next-year').setAttribute('aria-label', isYear ? '下十年' : '下一年');
+  $('next-year').title = isYear ? '下十年' : '下一年';
+  $('prev-year').disabled = isYear ? yearPage <= MIN_YEAR : draft.year <= MIN_YEAR;
+  $('next-year').disabled = isYear ? yearPage + 10 > MAX_YEAR : draft.year >= MAX_YEAR;
+  $('prev-month').disabled = !isDay || (draft.year <= MIN_YEAR && draft.month === 1);
+  $('next-month').disabled = !isDay || (draft.year >= MAX_YEAR && draft.month === 12);
+  if (isDay) renderDayGrid();
+  else if (isMonth) renderMonthGrid();
+  else renderYearGrid();
+  $('hours').value = pad(draft.hour);
+  $('minutes').value = pad(draft.minute);
+  $('seconds').value = pad(draft.second);
 }
 function closePicker() { $('date-picker').hidden = true; $('date').setAttribute('aria-expanded', 'false'); }
 function openPicker() {
   if (dateValue) { const [date, time] = dateValue.split('T'), [year, month, day] = date.split('-').map(Number), [hour, minute, second] = time.split(':').map(Number); draft = { year, month, day, hour, minute, second }; }
   else draft = nowDraft();
-  renderCalendar(); $('date-picker').hidden = false; $('date').setAttribute('aria-expanded', 'true');
-  for (const id of ['hours', 'minutes', 'seconds']) $(id).selectedOptions[0]?.scrollIntoView({ block: 'nearest' });
+  pickerView = 'day';
+  renderPicker(); $('date-picker').hidden = false; $('date').setAttribute('aria-expanded', 'true');
+  scrollTimeSelects();
 }
 for (const [id, max, field] of [['hours', 23, 'hour'], ['minutes', 59, 'minute'], ['seconds', 59, 'second']]) {
   for (let n = 0; n <= max; n++) { const option = document.createElement('option'); option.value = option.textContent = pad(n); $(id).append(option); }
   $(id).addEventListener('change', e => { draft[field] = +e.target.value; });
 }
 $('date').addEventListener('click', () => { if ($('date-picker').hidden) openPicker(); else closePicker(); });
+for (const [id, direction] of [['prev-year', -1], ['next-year', 1]]) $(id).addEventListener('click', () => {
+  if (pickerView === 'year') {
+    const nextPage = Math.max(MIN_YEAR, Math.min(9990, yearPage + direction * 10));
+    if (nextPage === yearPage) return;
+    yearPage = nextPage;
+  } else {
+    const year = draft.year + direction;
+    if (year < MIN_YEAR || year > MAX_YEAR) return;
+    draft.year = year;
+    draft.day = clampDay(draft.year, draft.month, draft.day);
+  }
+  renderPicker();
+});
 for (const [id, direction] of [['prev-month', -1], ['next-month', 1]]) $(id).addEventListener('click', () => {
   const next = new Date(0); next.setUTCFullYear(draft.year, draft.month - 1 + direction, 1);
-  const year = next.getUTCFullYear(); if (year < 100 || year > 9999) return;
+  const year = next.getUTCFullYear(); if (year < MIN_YEAR || year > MAX_YEAR) return;
   draft.year = year; draft.month = next.getUTCMonth() + 1;
-  const end = new Date(next); end.setUTCMonth(end.getUTCMonth() + 1); end.setUTCDate(0); draft.day = Math.min(draft.day, end.getUTCDate()); renderCalendar();
+  draft.day = clampDay(draft.year, draft.month, draft.day); renderPicker();
 });
-$('picker-today').addEventListener('click', () => { draft = nowDraft(); renderCalendar(); });
+$('pick-year').addEventListener('click', () => {
+  if (pickerView === 'year') pickerView = 'day';
+  else {
+    yearPage = Math.max(MIN_YEAR, Math.min(9990, Math.floor(draft.year / 10) * 10));
+    pickerView = 'year';
+  }
+  renderPicker();
+});
+$('pick-month').addEventListener('click', () => {
+  pickerView = pickerView === 'month' ? 'day' : 'month';
+  renderPicker();
+});
+$('picker-today').addEventListener('click', () => { draft = nowDraft(); pickerView = 'day'; renderPicker(); scrollTimeSelects(); });
 $('picker-cancel').addEventListener('click', () => { closePicker(); $('date').focus(); });
 $('picker-confirm').addEventListener('click', () => { dateValue = draftValue(); $('date-label').textContent = dateValue.replace('T', ' '); closePicker(); update(); $('date').focus(); });
-document.addEventListener('keydown', e => { if (e.key === 'Escape' && !$('date-picker').hidden) { closePicker(); $('date').focus(); } });
+document.addEventListener('keydown', e => {
+  if (e.key === 'Escape' && !$('date-picker').hidden) {
+    if (pickerView !== 'day') { pickerView = 'day'; renderPicker(); }
+    else { closePicker(); $('date').focus(); }
+  }
+});
 $('zone').value = label(zone);
 $('zone').addEventListener('focus', () => { $('zone').select(); showZones(); });
 $('zone').addEventListener('input', e => showZones(e.target.value));
 $('zone').addEventListener('keydown', e => { if (e.key === 'Escape') { $('zone-list').hidden = true; $('zone').setAttribute('aria-expanded', 'false'); $('zone').value = label(zone); $('zone').blur(); } });
-document.addEventListener('click', e => { if (!e.target.closest('.zone-wrap')) { $('zone-list').hidden = true; $('zone').setAttribute('aria-expanded', 'false'); $('zone').value = label(zone); } if (!e.target.closest('.picker-wrap')) closePicker(); });
+const pickerWrap = document.querySelector('.picker-wrap');
+const zoneWrap = document.querySelector('.zone-wrap');
+function isInside(event, container) {
+  if (!container) return false;
+  const path = typeof event.composedPath === 'function' ? event.composedPath() : [];
+  return path.includes(container) || container.contains(event.target);
+}
+document.addEventListener('click', e => {
+  if (!isInside(e, zoneWrap)) { $('zone-list').hidden = true; $('zone').setAttribute('aria-expanded', 'false'); $('zone').value = label(zone); }
+  if (!isInside(e, pickerWrap)) closePicker();
+});
 $('pause').addEventListener('click', () => { paused = !paused; $('pause').textContent = paused ? '继续' : '暂停'; if (!paused) { now = Date.now(); update(); } });
 let toastTimer;
 async function copyResult(text) {
