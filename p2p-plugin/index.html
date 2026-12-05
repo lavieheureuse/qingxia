@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'">
+  <meta name="color-scheme" content="light">
+  <title>P2P组网</title>
+  <link rel="stylesheet" href="styles.css">
+  <script src="app.js" defer></script>
+</head>
+<body>
+  <main class="workspace">
+    <header class="brand"><img class="brand-icon" src="logo.png" alt=""><h1>P2P组网</h1></header>
+
+    <section class="overview" aria-label="连接状态">
+      <div>
+        <div class="status-line" role="status">
+          <span class="status-dot disconnected" id="status-dot" aria-hidden="true"></span>
+          <strong id="status">未连接</strong><span class="network-name" id="network" hidden></span>
+        </div>
+        <div class="address-line">
+          <span>本机虚拟 IP：</span>
+          <strong class="mono" id="local-ip">—</strong>
+          <button type="button" class="text-button" id="copy-ip" hidden>复制</button>
+        </div>
+      </div>
+      <div class="connection-actions">
+        <button type="button" class="text-button" id="configuration">连接配置</button>
+        <button type="button" class="button primary" id="connection">连接</button>
+      </div>
+    </section>
+    <p id="message" class="message" role="status" hidden></p>
+
+    <section class="peers" aria-labelledby="peers-title">
+      <div class="peers-header">
+        <h2 id="peers-title">在线节点</h2>
+        <button type="button" class="text-button icon-button" id="refresh" disabled><img src="refresh.png" alt="">刷新</button>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th scope="col">节点</th><th scope="col">虚拟 IP</th><th scope="col">连接方式</th><th scope="col">延迟</th></tr></thead>
+          <tbody id="nodes"><tr><td colspan="4" class="empty">连接后查看在线节点</td></tr></tbody>
+        </table>
+      </div>
+    </section>
+
+    <footer><button type="button" class="button outline log-button icon-button" id="open-logs"><img src="log.png" alt="">查看日志</button></footer>
+    <p class="toast" id="toast" role="status" hidden></p>
+
+    <dialog id="settings" aria-labelledby="settings-title">
+      <form id="settings-form">
+        <h2 id="settings-title">连接配置</h2>
+        <p id="settings-message" class="dialog-note" role="status" hidden></p>
+        <label for="name">网络名称</label>
+        <input id="name" name="name" required maxlength="80" autocomplete="off">
+        <label for="hostname">本机节点名称（可选）</label>
+        <input id="hostname" name="hostname" maxlength="80" placeholder="留空使用电脑名称" autocomplete="off" spellcheck="false">
+        <label for="secret">网络密钥</label>
+        <div class="password-row">
+          <input id="secret" name="secret" type="password" maxlength="1024" autocomplete="off">
+          <button class="text-button" id="show-secret" type="button" aria-label="显示密钥">显示</button>
+        </div>
+        <label for="peer">节点地址</label>
+        <input id="peer" name="peer" required maxlength="512" placeholder="tcp://服务器地址:11010" autocomplete="off" spellcheck="false">
+        <label for="ipv4">虚拟 IPv4（可选）</label>
+        <input id="ipv4" name="ipv4" maxlength="22" placeholder="留空自动分配，例如 10.126.126.12/24" autocomplete="off" spellcheck="false">
+        <details class="tuning">
+          <summary>P2P 调优</summary>
+          <label><input name="kcp" type="checkbox"> KCP 抗丢包代理</label>
+          <label><input name="ipv6" type="checkbox"> 启用 IPv6</label>
+        </details>
+        <div class="dialog-actions settings-actions">
+          <button class="text-button" id="install" type="button">导入官方内核 ZIP</button>
+          <button class="button outline" id="cancel" type="button">取消</button>
+          <button class="button primary" id="save" type="submit">保存配置</button>
+        </div>
+      </form>
+    </dialog>
+
+    <dialog id="logs" aria-labelledby="logs-title">
+      <h2 id="logs-title">连接日志</h2>
+      <p class="dialog-note" id="empty-logs">当前会话暂无记录</p>
+      <ol class="events" id="events"></ol>
+      <form method="dialog" class="dialog-actions"><button class="button outline">关闭</button></form>
+    </dialog>
+  </main>
+</body>
+</html>

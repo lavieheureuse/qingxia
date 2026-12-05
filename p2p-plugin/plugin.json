@@ -1,0 +1,18 @@
+{
+  "id": "com.qingxia.easytier",
+  "main": "index.html",
+  "preload": "preload.js",
+  "logo": "logo.png",
+  "pluginSetting": {
+    "single": true,
+    "height": 675,
+    "outKill": false
+  },
+  "features": [
+    {
+      "code": "p2p-network",
+      "description": "使用 EasyTier 连接虚拟局域网，查看在线节点和连接状态。",
+      "cmds": ["P2P组网", "EasyTier"]
+    }
+  ]
+}

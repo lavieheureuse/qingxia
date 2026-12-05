@@ -1,0 +1,184 @@
+'use strict';
+
+const api = window.p2pNetwork;
+const get = (id) => document.getElementById(id);
+const form = get('settings-form');
+const dialog = get('settings');
+const actions = { starting: '正在启动', downloading: '正在下载内核', stopping: '正在断开', waiting: '等待入网', ready: '内核已就绪', connected: '已连接', error: '断开未确认', stopped: '未连接' };
+const livePhases = new Set(['connected', 'ready', 'waiting', 'error']);
+let state = { phase: 'stopped', ip: '', peers: [] };
+let busy = false;
+let refreshing = false;
+let startAfterSave = false;
+let keepSecret = false;
+let toastTimer;
+
+function showMessage(node, text) {
+  node.textContent = text;
+  node.hidden = !text;
+}
+
+function toast(text) {
+  showMessage(get('toast'), text);
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => showMessage(get('toast'), ''), 2400);
+}
+
+function cell(row, text) {
+  const td = row.insertCell();
+  td.textContent = text;
+  return td;
+}
+
+function render() {
+  const live = livePhases.has(state.phase);
+  const transitioning = ['starting', 'downloading', 'stopping'].includes(state.phase);
+  get('status').textContent = actions[state.phase] || '未连接';
+  get('status-dot').className = 'status-dot ' + (state.phase === 'connected' ? 'connected' :
+    transitioning || ['waiting', 'ready'].includes(state.phase) ? 'connecting' : 'disconnected');
+  showMessage(get('network'), state.network);
+  get('local-ip').textContent = state.ip || '—';
+  get('copy-ip').hidden = !state.ip;
+  const connect = get('connection');
+  connect.textContent = live ? '断开连接' : transitioning ? actions[state.phase] + '…' : '连接';
+  connect.className = live ? 'button outline' : 'button primary';
+  connect.disabled = !api || busy || transitioning;
+  get('configuration').disabled = !api || busy || transitioning;
+  get('refresh').disabled = !api || busy || refreshing || !live || state.phase === 'error';
+  showMessage(get('message'), state.message || '');
+
+  const rows = get('nodes');
+  rows.textContent = '';
+  if (!state.peers.length) {
+    const td = cell(rows.insertRow(), live ? '暂无在线节点' : '连接后查看在线节点');
+    td.className = 'empty';
+    td.colSpan = 4;
+    return;
+  }
+  for (const peer of state.peers) {
+    const row = rows.insertRow();
+    cell(row, peer.name);
+    const address = cell(row, peer.ip || '—');
+    address.className = 'mono peer-address';
+    if (peer.ip) {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'text-button peer-copy';
+      button.textContent = '复制';
+      button.setAttribute('aria-label', '复制 ' + peer.name + ' IP');
+      button.addEventListener('click', () => copy(peer.ip));
+      address.append(' ', button);
+    }
+    cell(row, peer.link);
+    cell(row, peer.delay === null ? '—' : peer.delay + ' ms');
+  }
+}
+
+async function refresh() {
+  if (!api || refreshing) return;
+  refreshing = true;
+  try { state = await api.status(); }
+  catch (error) { state = { ...state, message: error.message }; }
+  finally { refreshing = false; render(); }
+}
+
+function copy(value) {
+  if (!value) return;
+  api.copy(value);
+  toast('已复制 ' + value);
+}
+
+async function operate(work) {
+  if (!api || busy) return;
+  busy = true;
+  render();
+  let failure = '';
+  try { await work(); }
+  catch (error) { failure = error.message; }
+  finally { busy = false; await refresh(); render(); }
+  if (failure) toast(failure);
+}
+
+async function openSettings(connectAfter) {
+  const values = await api.config();
+  form.reset();
+  for (const field of ['name', 'hostname', 'peer', 'ipv4']) form.elements[field].value = values[field];
+  for (const field of ['kcp', 'ipv6']) form.elements[field].checked = values[field];
+  keepSecret = values.hasSecret;
+  form.elements.secret.value = '';
+  form.elements.secret.required = !keepSecret;
+  form.elements.secret.type = 'password';
+  form.elements.secret.placeholder = keepSecret ? '已保存，留空继续使用现有密钥' : '';
+  get('show-secret').textContent = '显示';
+  get('show-secret').setAttribute('aria-label', '显示密钥');
+  startAfterSave = connectAfter;
+  get('save').textContent = connectAfter ? '保存并连接' : '保存配置';
+  showMessage(get('settings-message'), livePhases.has(state.phase) ? '保存后，下次连接时生效。' : '');
+  dialog.showModal();
+}
+
+function renderLogs() {
+  const entries = get('events');
+  entries.textContent = '';
+  const log = api?.log() || [];
+  get('empty-logs').hidden = log.length > 0;
+  for (const entry of log) {
+    const row = document.createElement('li');
+    const time = document.createElement('time');
+    time.className = 'mono';
+    time.dateTime = entry.time;
+    time.textContent = new Date(entry.time).toLocaleTimeString('zh-CN', { hour12: false });
+    const detail = document.createElement('span');
+    detail.textContent = entry.text;
+    row.append(time, detail);
+    entries.append(row);
+  }
+}
+
+get('connection').addEventListener('click', () => operate(async () => {
+  if (livePhases.has(state.phase)) await api.disconnect();
+  else if (!(await api.config()).hasSecret) await openSettings(true);
+  else await api.connect();
+}));
+get('configuration').addEventListener('click', () => operate(() => openSettings(false)));
+get('copy-ip').addEventListener('click', () => copy(state.ip));
+get('refresh').addEventListener('click', refresh);
+get('open-logs').addEventListener('click', () => { renderLogs(); get('logs').showModal(); });
+get('cancel').addEventListener('click', () => dialog.close());
+get('show-secret').addEventListener('click', () => {
+  const secret = form.elements.secret;
+  const visible = secret.type === 'password';
+  secret.type = visible ? 'text' : 'password';
+  get('show-secret').textContent = visible ? '隐藏' : '显示';
+  get('show-secret').setAttribute('aria-label', visible ? '隐藏密钥' : '显示密钥');
+});
+get('install').addEventListener('click', async () => {
+  get('install').disabled = true;
+  get('save').disabled = true;
+  try { if (await api.installZip()) showMessage(get('settings-message'), 'EasyTier 内核已就绪。'); }
+  catch (error) { showMessage(get('settings-message'), error.message); }
+  finally { get('install').disabled = false; get('save').disabled = false; }
+});
+form.addEventListener('submit', async (event) => {
+  event.preventDefault();
+  get('save').disabled = true;
+  const values = new FormData(form);
+  const saved = Object.fromEntries(values);
+  saved.keepSecret = keepSecret;
+  saved.kcp = values.has('kcp');
+  saved.ipv6 = values.has('ipv6');
+  try {
+    await api.save(saved);
+    form.elements.secret.value = '';
+    dialog.close();
+    if (startAfterSave) await operate(() => api.connect());
+    else toast('连接配置已保存。');
+  } catch (error) { showMessage(get('settings-message'), error.message); }
+  finally { get('save').disabled = false; }
+});
+
+render();
+if (api) {
+  refresh();
+  setInterval(refresh, 2000);
+} else showMessage(get('message'), '请在轻匣中导入并打开此插件。');

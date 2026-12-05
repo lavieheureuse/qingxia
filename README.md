@@ -30,6 +30,7 @@
 | 应用代理 | [`proxy-bridge-plugin/`](proxy-bridge-plugin/) | 按应用配置代理、直连或拦截 |
 | JSON 工坊 | [`json-tool/`](json-tool/) | JSON 格式化与树形检视、图片转 JSON、JSON 转图片还原与图卡导出 |
 | Tailscale 异地组网 | [`tailscale-plugin/`](tailscale-plugin/) | Windows Wintun 虚拟网卡模式 Tailscale 异地组网，支持通过 `100.x.y.z` 虚拟局域网直连互通 |
+| P2P组网 | [`p2p-plugin/`](p2p-plugin/) | 使用 EasyTier 连接虚拟局域网并查看在线节点 |
 
 开发者请先阅读[插件开发规范](toolbox/插件开发规范.md)。规范以轻匣当前实现为准，列明支持的插件结构、字段和宿主接口边界。
 
