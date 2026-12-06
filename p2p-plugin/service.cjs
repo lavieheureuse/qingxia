@@ -114,13 +114,69 @@ async function protect(secret) {
   } catch { throw new Error('Windows 无法保护组网密钥。'); }
 }
 
-async function processMatches(record) {
+function normalizeProcessName(value) {
+  return String(value || '').trim().replace(/\.exe$/i, '').toLowerCase();
+}
+
+function sanitizePsError(error) {
+  const raw = String(error?.stderr || error?.message || error || '')
+    .replace(/\u0000/g, '')
+    .replace(/[\x00-\x08\x0b\x0c\x0e-\x1f]/g, ' ');
+  return raw
+    .replace(/Command failed:\s*[^\r\n]*/gi, '')
+    .replace(/-EncodedCommand\s+[A-Za-z0-9+/=]+/gi, '-EncodedCommand <...>')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 160);
+}
+
+function matchesProcessSnapshot(record, snapshot, expectedName = '') {
+  if (!snapshot || !snapshot.exists) return false;
+  const targetName = normalizeProcessName(record.name || expectedName);
+  const actualName = normalizeProcessName(snapshot.name);
+  if (targetName && actualName && actualName !== targetName) return false;
+  if (typeof snapshot.startTicks === 'string' && /^\d+$/.test(snapshot.startTicks)) {
+    return snapshot.startTicks === record.ticks;
+  }
+  if (typeof snapshot.cimTicks === 'string' && /^\d+$/.test(snapshot.cimTicks)) {
+    if (typeof record.cimTicks === 'string' && /^\d+$/.test(record.cimTicks)) {
+      return snapshot.cimTicks === record.cimTicks;
+    }
+    const a = BigInt(snapshot.cimTicks);
+    const b = BigInt(record.ticks);
+    const diff = a >= b ? a - b : b - a;
+    return diff <= 10000n;
+  }
+  return null;
+}
+
+async function processMatches(record, expectedName = '') {
   if (!record) return false;
-  if (!Number.isSafeInteger(record.pid) || record.pid < 1 || !/^\d+$/.test(record.ticks)) throw new Error('进程记录无效。');
+  if (!Number.isSafeInteger(record.pid) || record.pid < 1 || !/^\d+$/.test(record.ticks) ||
+      (record.cimTicks !== undefined && record.cimTicks !== '' &&
+       (typeof record.cimTicks !== 'string' || !/^\d+$/.test(record.cimTicks)))) {
+    throw new Error('进程记录无效。');
+  }
   try {
-    return await ps("$ErrorActionPreference='Stop'; $p=Get-Process -Id " + record.pid +
-      " -ErrorAction SilentlyContinue; if($p){$p.StartTime.ToUniversalTime().Ticks.ToString()}") === record.ticks;
-  } catch { throw new Error('无法核验遗留 EasyTier 进程。'); }
+    const pid = record.pid;
+    const raw = await ps(
+      "$ErrorActionPreference='Stop'; " +
+      `$p=Get-Process -Id ${pid} -ErrorAction SilentlyContinue; ` +
+      `$cim=$null; try { $cim=Get-CimInstance Win32_Process -Filter "ProcessId=${pid}" -ErrorAction SilentlyContinue } catch {}; ` +
+      "if(-not $p -and -not $cim){'{\"exists\":false}'; exit 0}; " +
+      "$name=''; if($p){try{$name=[string]$p.ProcessName}catch{}}; if(-not $name -and $cim -and $cim.Name){$name=[string]$cim.Name}; " +
+      "$startTicks=''; if($p){try{$startTicks=$p.StartTime.ToUniversalTime().Ticks.ToString()}catch{}}; " +
+      "$cimTicks=''; if($cim -and $cim.CreationDate){try{$cimTicks=$cim.CreationDate.ToUniversalTime().Ticks.ToString()}catch{}}; " +
+      "@{exists=$true;name=$name;startTicks=$startTicks;cimTicks=$cimTicks}|ConvertTo-Json -Compress",
+    );
+    const snapshot = raw ? JSON.parse(raw) : { exists: false };
+    const matched = matchesProcessSnapshot(record, snapshot, expectedName);
+    if (matched === null) throw new Error('无法读取目标进程启动时间');
+    return matched;
+  } catch (error) {
+    const detail = sanitizePsError(error);
+    throw new Error(detail ? '无法核验遗留 EasyTier 进程：' + detail : '无法核验遗留 EasyTier 进程。');
+  }
 }
 
 function createService(dataDir, setBusy = () => {}) {
@@ -248,13 +304,14 @@ function createService(dataDir, setBusy = () => {}) {
     const previousDir = runPath(previous.id);
     if (await readText(path.join(previousDir, 'done')) === null) {
       const oldWorker = await readJson(path.join(previousDir, 'worker.json'));
-      if (await processMatches(oldWorker) || (!oldWorker && Date.now() - previous.created < 95000)) {
+      if (await processMatches(oldWorker, 'powershell') || (!oldWorker && Date.now() - previous.created < 95000)) {
         throw new Error('已有本插件实例正在启动、运行或退出，请稍后重试。');
       }
-      if (await processMatches(await readJson(path.join(previousDir, 'core.json')))) {
+      if (await processMatches(await readJson(path.join(previousDir, 'core.json')), 'easytier-core')) {
         throw new Error('检测到上次异常退出遗留的 EasyTier 内核，请先结束该插件实例或重启 Windows。');
       }
-      await stopRun({ dir: previousDir });
+      try { await stopRun({ dir: previousDir }); }
+      catch (error) { if (error.code !== 'ENOENT') throw error; }
     }
     await fs.rm(activePath, { force: true });
   }
@@ -383,4 +440,4 @@ function createService(dataDir, setBusy = () => {}) {
   };
 }
 
-module.exports = { createService, normalizeConfig, parsePeers, version, variant };
+module.exports = { createService, normalizeConfig, parsePeers, matchesProcessSnapshot, normalizeProcessName, processMatches, version, variant };

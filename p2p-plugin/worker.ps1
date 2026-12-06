@@ -17,11 +17,19 @@ function Write-Marker([string]$Name, [string]$Value) {
     [IO.File]::Move($destination + '.tmp', $destination)
 }
 
+function Get-CimTicks([int]$TargetPid) {
+    try {
+        $cim = Get-CimInstance Win32_Process -Filter "ProcessId=$TargetPid" -ErrorAction SilentlyContinue
+        if ($cim -and $cim.CreationDate) { return $cim.CreationDate.ToUniversalTime().Ticks.ToString() }
+    } catch {}
+    return ''
+}
+
 try {
     $owner = [Diagnostics.Process]::GetProcessById($OwnerPid)
     if ($owner.StartTime.ToUniversalTime().Ticks.ToString() -ne $OwnerTicks -or !(Run-Active)) { return }
     $self = [Diagnostics.Process]::GetCurrentProcess()
-    Write-Marker 'worker.json' (@{ pid = $PID; ticks = $self.StartTime.ToUniversalTime().Ticks.ToString() } | ConvertTo-Json -Compress)
+    Write-Marker 'worker.json' (@{ pid = $PID; name = $self.ProcessName; ticks = $self.StartTime.ToUniversalTime().Ticks.ToString(); cimTicks = (Get-CimTicks $PID) } | ConvertTo-Json -Compress)
     $self.Dispose()
     $config = [IO.File]::ReadAllText($request, $utf8) | ConvertFrom-Json
     Add-Type -AssemblyName System.Security
@@ -61,7 +69,7 @@ try {
     $process = [Diagnostics.Process]::Start($info)
     $envs.Remove('ET_NETWORK_SECRET')
     if (!$process.HasExited) {
-        Write-Marker 'core.json' (@{ pid = $process.Id; ticks = $process.StartTime.ToUniversalTime().Ticks.ToString() } | ConvertTo-Json -Compress)
+        Write-Marker 'core.json' (@{ pid = $process.Id; name = $process.ProcessName; ticks = $process.StartTime.ToUniversalTime().Ticks.ToString(); cimTicks = (Get-CimTicks $process.Id) } | ConvertTo-Json -Compress)
     }
     $process.BeginOutputReadLine()
     $process.BeginErrorReadLine()
