@@ -725,6 +725,14 @@ function preparePluginData(plugin) {
   } catch (error) { throw new Error(`无法迁移${plugin.name}的数据：${error.message}。原有数据未被覆盖。`); }
 }
 const pluginMenus = new Map();
+const pluginMenuClosedAt = new Map();
+function hidePluginMenu(dir, win) {
+  const menu = pluginMenus.get(dir);
+  if (menu && win && !win.isDestroyed() && win.getBrowserViews().includes(menu)) {
+    win.removeBrowserView(menu);
+    pluginMenuClosedAt.set(dir, Date.now());
+  }
+}
 const pluginDialogs = new Set();
 const pluginOperations = new Set();
 const pluginExitHandlers = new Set();
@@ -877,7 +885,7 @@ function openPlugin(dir, background = false) {
   win.setBrowserView(view);
   const layout = () => { const [width, height] = win.getContentSize(); view.setBounds({ x: 0, y: 36, width, height: Math.max(0, height - 36) }); const menu = pluginMenus.get(dir); if (menu) menu.setBounds({ x: Math.max(0, width - 432), y: 36, width: 286, height: 208 }); };
   layout(); win.on('resize', layout);
-  win.on('blur', () => { if (!settings.independent.includes(dir) && !pluginDialogs.has(win) && !pluginOperations.has(contents.id) && !win.isDestroyed()) win.close(); });
+  win.on('blur', () => { hidePluginMenu(dir, win); if (!settings.independent.includes(dir) && !pluginDialogs.has(win) && !pluginOperations.has(contents.id) && !win.isDestroyed()) win.close(); });
   let allowClose = false, closing = false;
   win.on('close', e => {
     if (allowClose || quitReady) return;
@@ -889,8 +897,9 @@ function openPlugin(dir, background = false) {
       if (!win.isDestroyed()) { pluginDialogs.add(win); win.show(); await dialog.showMessageBox(win, { type: 'error', message: '插件未能停止后台任务', detail: error.message }); pluginDialogs.delete(win); }
     }).finally(() => { closing = false; });
   });
-  contents.on('focus', () => { const menu = pluginMenus.get(dir); if (menu && win.getBrowserViews().includes(menu)) win.removeBrowserView(menu); });
-  win.on('closed', () => { const menu = pluginMenus.get(dir); pluginMenus.delete(dir); if (menu && !menu.webContents.isDestroyed()) menu.webContents.close(); windows.delete(dir); pluginViews.delete(contents.id); pluginDataRoots.delete(contents.id); pluginExitHandlers.delete(contents.id); pluginOperations.delete(contents.id); pluginDialogs.delete(win); if (!contents.isDestroyed()) contents.close(); });
+  contents.on('focus', () => hidePluginMenu(dir, win));
+  contents.on('before-input-event', (_event, input) => { if (input.type === 'mouseDown' || (input.type === 'keyDown' && input.key === 'Escape')) hidePluginMenu(dir, win); });
+  win.on('closed', () => { const menu = pluginMenus.get(dir); pluginMenus.delete(dir); pluginMenuClosedAt.delete(dir); if (menu && !menu.webContents.isDestroyed()) menu.webContents.close(); windows.delete(dir); pluginViews.delete(contents.id); pluginDataRoots.delete(contents.id); pluginExitHandlers.delete(contents.id); pluginOperations.delete(contents.id); pluginDialogs.delete(win); if (!contents.isDestroyed()) contents.close(); });
   contents.on('will-navigate', (event, url) => { if (!url.startsWith('file:')) event.preventDefault(); });
   contents.setWindowOpenHandler(() => ({ action: 'deny' }));
   win.loadFile('index.html', { query: { plugin: '1' } });
@@ -1047,9 +1056,22 @@ async function toolboxAction(event, action, value) {
     if (action === 'plugin-state') return pluginState();
     if (action === 'plugin-menu' || action === 'plugin-menu-close') {
       const win = pluginEntry[1]; let menu = pluginMenus.get(dir);
-      if (menu && win.getBrowserViews().includes(menu)) { win.removeBrowserView(menu); return; }
+      if (menu && win.getBrowserViews().includes(menu)) { hidePluginMenu(dir, win); return; }
       if (action === 'plugin-menu-close') return;
-      if (!menu) { menu = new BrowserView({ webPreferences: { preload: path.join(__dirname, 'preload.cjs'), contextIsolation: true, sandbox: false } }); pluginMenus.set(dir, menu); menu.webContents.loadFile('index.html', { query: { 'plugin-menu': '1' } }); }
+      if (Date.now() - (pluginMenuClosedAt.get(dir) || 0) < 250) return;
+      if (!menu) {
+        menu = new BrowserView({ webPreferences: { preload: path.join(__dirname, 'preload.cjs'), contextIsolation: true, sandbox: false } });
+        pluginMenus.set(dir, menu);
+        menu.webContents.on('blur', () => {
+          setImmediate(() => {
+            if (!win.isDestroyed() && !menu.webContents.isDestroyed() && !menu.webContents.isFocused()) hidePluginMenu(dir, win);
+          });
+        });
+        menu.webContents.once('did-finish-load', () => {
+          if (!win.isDestroyed() && !menu.webContents.isDestroyed() && win.getBrowserViews().includes(menu)) menu.webContents.focus();
+        });
+        menu.webContents.loadFile('index.html', { query: { 'plugin-menu': '1' } });
+      }
       win.addBrowserView(menu); const [width] = win.getContentSize(); menu.setBounds({ x: Math.max(0, width - 432), y: 36, width: 286, height: 208 }); menu.webContents.focus(); return;
     }
     if (action === 'plugin-independent' || action === 'plugin-background' || action === 'plugin-startup') {

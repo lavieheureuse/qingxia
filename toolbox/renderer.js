@@ -199,7 +199,7 @@ function render() {
   const u = updateState || state.appUpdate || null;
   const defaultGithubUrl = state.defaultGithubUrl || DEFAULT_GITHUB_REPO;
   const pillHtml = showUpdatePill(u) ? `<button class="update-pill ${u.phase === 'downloaded' ? 'primary' : ''}" data-action="update-open">${escapeHtml(updatePillText(u))}</button>` : '';
-  const header = `<div class="main-titlebar"><span>轻匣</span><label title="勾选后点击外部时保持窗口"><input type="checkbox" data-setting="main-independent" ${state.mainIndependent ? 'checked' : ''}>独立窗口</label></div><header class="bar"><strong class="brand"><img src="${escapeHtml(state.appIcon)}" alt="">轻匣</strong><div><button class="${page === 'home' ? 'is-current' : ''}" data-action="home">我的工具</button><button class="${page === 'panel' ? 'is-current' : ''}" data-action="panel-page">超级面板</button><button class="${page === 'settings' ? 'is-current' : ''}" data-action="settings">设置</button>${pillHtml}</div></header>`;
+  const header = `<div class="main-header"><div class="main-titlebar"><span>轻匣</span><label title="勾选后点击外部时保持窗口"><input type="checkbox" data-setting="main-independent" ${state.mainIndependent ? 'checked' : ''}>独立窗口</label></div><header class="bar"><strong class="brand"><img src="${escapeHtml(state.appIcon)}" alt="">轻匣</strong><div><button class="${page === 'home' ? 'is-current' : ''}" data-action="home">我的工具</button><button class="${page === 'panel' ? 'is-current' : ''}" data-action="panel-page">超级面板</button><button class="${page === 'settings' ? 'is-current' : ''}" data-action="settings">设置</button>${pillHtml}</div></header></div>`;
 
   let content = '';
   if (page === 'home') {
