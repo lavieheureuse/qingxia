@@ -15,7 +15,7 @@ if (root && path.isAbsolute(root) && host.onPluginExit) {
     save: (values) => service.save(values),
     connect: () => service.connect(),
     disconnect: () => service.disconnect(),
-    status: () => service.status(),
+    status: (options) => service.status({ lightweight: Boolean(options?.lightweight) }),
     log: () => service.log(),
     copy: (value) => {
       if (typeof value === 'string' && /^(?:\d{1,3}\.){3}\d{1,3}$/.test(value)) host.copyText(value);

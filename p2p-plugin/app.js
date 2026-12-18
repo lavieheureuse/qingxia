@@ -6,12 +6,20 @@ const form = get('settings-form');
 const dialog = get('settings');
 const actions = { starting: '正在启动', downloading: '正在下载内核', stopping: '正在断开', waiting: '等待入网', ready: '内核已就绪', connected: '已连接', error: '断开未确认', stopped: '未连接' };
 const livePhases = new Set(['connected', 'ready', 'waiting', 'error']);
+const FOREGROUND_POLL_MS = 2500;
+const UNFOCUSED_POLL_MS = 10000;
+const BACKGROUND_POLL_MS = 30000;
 let state = { phase: 'stopped', ip: '', peers: [] };
 let busy = false;
 let refreshing = false;
 let startAfterSave = false;
 let keepSecret = false;
 let toastTimer;
+let pollTimer;
+let refreshPromise = null;
+let pendingFullRefresh = false;
+let inFlightIsFull = false;
+let renderedPeersKey = null;
 
 function showMessage(node, text) {
   node.textContent = text;
@@ -48,13 +56,21 @@ function render() {
   showMessage(get('message'), state.message || '');
 
   const rows = get('nodes');
-  rows.textContent = '';
   if (!state.peers.length) {
-    const td = cell(rows.insertRow(), live ? '暂无在线节点' : '连接后查看在线节点');
-    td.className = 'empty';
-    td.colSpan = 4;
+    const emptyKey = live ? 'empty-live' : 'empty-idle';
+    if (renderedPeersKey !== emptyKey) {
+      renderedPeersKey = emptyKey;
+      rows.textContent = '';
+      const td = cell(rows.insertRow(), live ? '暂无在线节点' : '连接后查看在线节点');
+      td.className = 'empty';
+      td.colSpan = 4;
+    }
     return;
   }
+  const nextPeersKey = JSON.stringify(state.peers.map((peer) => [peer.name, peer.ip, peer.link, peer.delay]));
+  if (renderedPeersKey === nextPeersKey) return;
+  renderedPeersKey = nextPeersKey;
+  rows.textContent = '';
   for (const peer of state.peers) {
     const row = rows.insertRow();
     cell(row, peer.name);
@@ -74,12 +90,50 @@ function render() {
   }
 }
 
-async function refresh() {
-  if (!api || refreshing) return;
+function clearPoll() {
+  clearTimeout(pollTimer);
+  pollTimer = undefined;
+}
+
+function schedulePoll() {
+  clearPoll();
+  if (!api || !livePhases.has(state.phase)) return;
+  const interval = document.hidden
+    ? BACKGROUND_POLL_MS
+    : (document.hasFocus() ? FOREGROUND_POLL_MS : UNFOCUSED_POLL_MS);
+  pollTimer = setTimeout(() => {
+    pollTimer = undefined;
+    refresh();
+  }, interval);
+}
+
+async function refresh({ forceFull = false } = {}) {
+  if (!api) return;
+  if (refreshPromise) {
+    if (forceFull && !inFlightIsFull) pendingFullRefresh = true;
+    return refreshPromise;
+  }
   refreshing = true;
-  try { state = await api.status(); }
-  catch (error) { state = { ...state, message: error.message }; }
-  finally { refreshing = false; render(); }
+  clearPoll();
+  if (!document.hidden) render();
+  let nextForceFull = forceFull;
+  refreshPromise = (async () => {
+    do {
+      pendingFullRefresh = false;
+      const lightweight = !nextForceFull && document.hidden;
+      inFlightIsFull = !lightweight;
+      try { state = await api.status({ lightweight }); }
+      catch (error) { state = { ...state, message: error.message }; }
+      nextForceFull = pendingFullRefresh;
+    } while (pendingFullRefresh);
+  })().finally(() => {
+    refreshing = false;
+    inFlightIsFull = false;
+    refreshPromise = null;
+    if (!document.hidden) render();
+    schedulePoll();
+  });
+  return refreshPromise;
 }
 
 function copy(value) {
@@ -95,7 +149,7 @@ async function operate(work) {
   let failure = '';
   try { await work(); }
   catch (error) { failure = error.message; }
-  finally { busy = false; await refresh(); render(); }
+  finally { busy = false; await refresh({ forceFull: true }); render(); }
   if (failure) toast(failure);
 }
 
@@ -142,7 +196,7 @@ get('connection').addEventListener('click', () => operate(async () => {
 }));
 get('configuration').addEventListener('click', () => operate(() => openSettings(false)));
 get('copy-ip').addEventListener('click', () => copy(state.ip));
-get('refresh').addEventListener('click', refresh);
+get('refresh').addEventListener('click', () => refresh({ forceFull: true }));
 get('open-logs').addEventListener('click', () => { renderLogs(); get('logs').showModal(); });
 get('cancel').addEventListener('click', () => dialog.close());
 get('show-secret').addEventListener('click', () => {
@@ -177,8 +231,22 @@ form.addEventListener('submit', async (event) => {
   finally { get('save').disabled = false; }
 });
 
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden) {
+    if (livePhases.has(state.phase)) refresh({ forceFull: true });
+    else render();
+  } else {
+    schedulePoll();
+  }
+});
+window.addEventListener('focus', () => {
+  if (!document.hidden && livePhases.has(state.phase)) refresh({ forceFull: true });
+});
+window.addEventListener('blur', () => {
+  schedulePoll();
+});
+
 render();
 if (api) {
-  refresh();
-  setInterval(refresh, 2000);
+  refresh({ forceFull: !document.hidden });
 } else showMessage(get('message'), '请在轻匣中导入并打开此插件。');

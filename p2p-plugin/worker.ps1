@@ -6,6 +6,7 @@ $process = $null
 $owner = $null
 $stop = Join-Path $RunDir 'stop'
 $request = Join-Path $RunDir 'request.json'
+$stopReason = 'stopped'
 
 function Run-Active {
     return $owner -and !$owner.HasExited -and !(Test-Path -LiteralPath $stop)
@@ -13,8 +14,12 @@ function Run-Active {
 
 function Write-Marker([string]$Name, [string]$Value) {
     $destination = Join-Path $RunDir $Name
-    [IO.File]::WriteAllText($destination + '.tmp', $Value, $utf8)
-    [IO.File]::Move($destination + '.tmp', $destination)
+    $tmp = $destination + '.tmp'
+    [IO.File]::WriteAllText($tmp, $Value, $utf8)
+    if (Test-Path -LiteralPath $destination) {
+        [IO.File]::Delete($destination)
+    }
+    [IO.File]::Move($tmp, $destination)
 }
 
 function Get-CimTicks([int]$TargetPid) {
@@ -27,9 +32,16 @@ function Get-CimTicks([int]$TargetPid) {
 
 try {
     $owner = [Diagnostics.Process]::GetProcessById($OwnerPid)
-    if ($owner.StartTime.ToUniversalTime().Ticks.ToString() -ne $OwnerTicks -or !(Run-Active)) { return }
+    if ($owner.StartTime.ToUniversalTime().Ticks.ToString() -ne $OwnerTicks) {
+        $stopReason = 'owner-mismatch'
+        return
+    }
+    if (!(Run-Active)) {
+        if (!(Test-Path -LiteralPath $stop)) { $stopReason = 'owner-exit' }
+        return
+    }
     $self = [Diagnostics.Process]::GetCurrentProcess()
-    Write-Marker 'worker.json' (@{ pid = $PID; name = $self.ProcessName; ticks = $self.StartTime.ToUniversalTime().Ticks.ToString(); cimTicks = (Get-CimTicks $PID) } | ConvertTo-Json -Compress)
+    Write-Marker 'worker.json' (@{ pid = $PID; name = $self.ProcessName; ticks = $self.StartTime.ToUniversalTime().Ticks.ToString(); cimTicks = (Get-CimTicks $PID); ownerPid = $OwnerPid; ownerTicks = $OwnerTicks } | ConvertTo-Json -Compress)
     $self.Dispose()
     $config = [IO.File]::ReadAllText($request, $utf8) | ConvertFrom-Json
     Add-Type -AssemblyName System.Security
@@ -65,7 +77,10 @@ try {
     if (!$config.ipv6) { $envs['ET_DISABLE_IPV6'] = 'true' }
     [Array]::Clear($secret, 0, $secret.Length)
 
-    if (!(Run-Active)) { return }
+    if (!(Run-Active)) {
+        if (!(Test-Path -LiteralPath $stop)) { $stopReason = 'owner-exit' }
+        return
+    }
     $process = [Diagnostics.Process]::Start($info)
     $envs.Remove('ET_NETWORK_SECRET')
     if (!$process.HasExited) {
@@ -79,6 +94,7 @@ try {
             Where-Object OwningProcess -eq $process.Id
         if ($socket) {
             Write-Marker 'ready.json' (@{ pid = $process.Id; port = $port } | ConvertTo-Json -Compress)
+            [GC]::Collect()
             break
         }
         if ([DateTime]::UtcNow -gt $deadline) { throw 'rpc' }
@@ -86,9 +102,16 @@ try {
     }
 
     while ((Run-Active) -and !$process.HasExited) { Start-Sleep -Milliseconds 250 }
-    if ((Run-Active) -and $process.HasExited) { Write-Marker 'error' ('core-exit:' + $process.ExitCode) }
+    if ($process.HasExited -and (Run-Active)) {
+        $stopReason = 'core-exit'
+        Write-Marker 'error' ('core-exit:' + $process.ExitCode)
+    } elseif (!(Test-Path -LiteralPath $stop) -and (!$owner -or $owner.HasExited)) {
+        $stopReason = 'owner-exit'
+    }
 } catch {
-    if (!(Test-Path -LiteralPath (Join-Path $RunDir 'error'))) { Write-Marker 'error' 'startup-failed' }
+    $errMsg = if ($_.Exception.Message -eq 'rpc') { 'rpc-timeout' } else { 'startup-failed' }
+    $stopReason = $errMsg
+    if (!(Test-Path -LiteralPath (Join-Path $RunDir 'error'))) { Write-Marker 'error' $errMsg }
 } finally {
     if ($process) {
         try {
@@ -101,5 +124,5 @@ try {
     }
     if ($owner) { $owner.Dispose() }
     if (Test-Path -LiteralPath $request) { [IO.File]::Delete($request) }
-    Write-Marker 'done' 'stopped'
+    Write-Marker 'done' $stopReason
 }

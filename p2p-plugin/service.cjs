@@ -103,9 +103,9 @@ function parsePeers(stdout) {
   };
 }
 
-async function protect(secret) {
+async function protect(secret, psFn = ps) {
   try {
-    return await ps(
+    return await psFn(
       "$ErrorActionPreference='Stop'; Add-Type -AssemblyName System.Security; " +
       "$raw=[Convert]::FromBase64String([Console]::In.ReadToEnd().Trim()); " +
       "[Convert]::ToBase64String([Security.Cryptography.ProtectedData]::Protect($raw,$null,[Security.Cryptography.DataProtectionScope]::CurrentUser))",
@@ -179,9 +179,23 @@ async function processMatches(record, expectedName = '') {
   }
 }
 
-function createService(dataDir, setBusy = () => {}) {
+function resolveOwnerTarget(proc = process) {
+  if (proc?.type === 'renderer' && Number.isSafeInteger(proc.ppid) && proc.ppid > 0) {
+    return { pid: proc.ppid, fallbackPid: proc.pid, requireSameName: true };
+  }
+  return { pid: proc.pid, fallbackPid: proc.pid, requireSameName: false };
+}
+
+function createService(dataDir, setBusy = () => {}, deps = {}) {
+  const runtime = {
+    run: deps.run || run,
+    ps: deps.ps || ps,
+    processMatches: deps.processMatches || processMatches,
+    resolveOwnerTarget: deps.resolveOwnerTarget || resolveOwnerTarget,
+  };
   const configPath = path.join(dataDir, 'config.json');
   const activePath = path.join(dataDir, 'active.json');
+  const logPath = path.join(dataDir, 'events.json');
   const kernel = path.join(dataDir, 'kernel', version + '-' + variant);
   const core = path.join(kernel, 'easytier-core.exe');
   const cli = path.join(kernel, 'easytier-cli.exe');
@@ -192,14 +206,36 @@ function createService(dataDir, setBusy = () => {}) {
   let downloadController;
   let polling;
   let pollingTicket;
+  let lastLive = null;
+  let restorePromise = null;
+  let logDirty = false;
+  let logFlushing = null;
   let phase = 'stopped';
   let message = '';
   let network = '';
   const log = [];
 
+  function persistLog() {
+    logDirty = true;
+    if (logFlushing) return logFlushing;
+    logFlushing = (async () => {
+      while (logDirty) {
+        logDirty = false;
+        try {
+          await fs.mkdir(dataDir, { recursive: true });
+          await writeJson(logPath, log.slice(-60));
+        } catch {
+          // ignore log persistence failure
+        }
+      }
+    })().finally(() => { logFlushing = null; });
+    return logFlushing;
+  }
+
   function note(value) {
     log.push({ time: new Date().toISOString(), text: value });
-    if (log.length > 60) log.shift();
+    while (log.length > 60) log.shift();
+    persistLog();
   }
 
   function update(next, detail = '') {
@@ -227,6 +263,7 @@ function createService(dataDir, setBusy = () => {}) {
 
   async function installPackage(selectedZip) {
     await prepare();
+    await ensureRestored();
     if (await kernelReady()) return;
     const base = path.dirname(kernel);
     await fs.mkdir(base, { recursive: true });
@@ -240,7 +277,7 @@ function createService(dataDir, setBusy = () => {}) {
         downloadController = new AbortController();
         const download = 'https://github.com/EasyTier/EasyTier/releases/download/' + version + '/' + archiveRoot + '-' + version + '.zip';
         try {
-          await run(path.join(systemDir, 'curl.exe'), ['--fail', '--silent', '--show-error', '--location',
+          await runtime.run(path.join(systemDir, 'curl.exe'), ['--fail', '--silent', '--show-error', '--location',
             '--proto', '=https', '--proto-redir', '=https', '--connect-timeout', '20', '--max-time', '210',
             '--output', zip, download], { timeout: 215000, signal: downloadController.signal });
         } catch { throw new Error('下载 EasyTier 内核失败，可在连接配置中导入官方 ZIP。'); }
@@ -249,7 +286,7 @@ function createService(dataDir, setBusy = () => {}) {
       for await (const chunk of createReadStream(zip)) hash.update(chunk);
       if (hash.digest('hex') !== releases[architecture]) throw new Error('ZIP 校验失败，请选择对应架构的 EasyTier ' + version + ' 官方 CLI 压缩包。');
       const extract = path.join(staging, 'unpacked');
-      await ps("$ErrorActionPreference='Stop'; Add-Type -AssemblyName System.IO.Compression.FileSystem; " +
+      await runtime.ps("$ErrorActionPreference='Stop'; Add-Type -AssemblyName System.IO.Compression.FileSystem; " +
         "[IO.Compression.ZipFile]::ExtractToDirectory(" + quote(zip) + ',' + quote(extract) + ')', { timeout: 30000 });
       await fs.rename(path.join(extract, archiveRoot), kernel);
       if (!(await kernelReady())) throw new Error('官方 ZIP 缺少必要内核文件。');
@@ -270,13 +307,15 @@ function createService(dataDir, setBusy = () => {}) {
   function save(raw) {
     return exclusive(async () => {
       await prepare();
+      await ensureRestored();
       const { secret, ...fields } = normalizeConfig(raw);
       const existing = await readJson(configPath);
-      const protectedSecret = secret ? await protect(secret) :
+      const protectedSecret = secret ? await protect(secret, runtime.ps) :
         (raw.keepSecret && existing?.name === fields.name ? existing.protectedSecret : null);
       if (!protectedSecret) throw new Error('请输入网络密钥。');
       await writeJson(configPath, { ...fields, protectedSecret });
       note('连接配置已保存。');
+      await logFlushing?.catch(() => {});
       return config();
     });
   }
@@ -291,10 +330,171 @@ function createService(dataDir, setBusy = () => {}) {
     }
   }
 
+  async function removeActiveIfMatch(id) {
+    try {
+      const active = await readJson(activePath);
+      if (active?.id === id) await fs.rm(activePath, { force: true });
+    } catch {
+      // ignore
+    }
+  }
+
   async function clearTicket(current) {
-    const active = await readJson(activePath);
-    if (active?.id === current.id) await fs.rm(activePath, { force: true });
-    if (ticket === current) ticket = undefined;
+    await removeActiveIfMatch(current.id);
+    if (ticket === current) {
+      ticket = undefined;
+      lastLive = null;
+    }
+  }
+
+  async function pruneRuns(keepId) {
+    try {
+      const runRoot = path.join(dataDir, 'run');
+      const entries = await fs.readdir(runRoot, { withFileTypes: true });
+      const completed = [];
+      for (const entry of entries) {
+        if (!entry.isDirectory()) continue;
+        if (entry.name === keepId || entry.name === ticket?.id) continue;
+        const dir = path.join(runRoot, entry.name);
+        try {
+          const stat = await fs.stat(path.join(dir, 'done'));
+          if (stat.isFile()) completed.push({ dir, mtimeMs: stat.mtimeMs });
+        } catch {
+          // skip active or incomplete run dirs
+        }
+      }
+      completed.sort((a, b) => b.mtimeMs - a.mtimeMs);
+      for (const old of completed.slice(10)) {
+        await fs.rm(old.dir, { recursive: true, force: true }).catch(() => {});
+      }
+    } catch {
+      // ignore missing run dir or cleanup failure
+    }
+  }
+
+  function workerError(value) {
+    const text = String(value || '').trim();
+    if (text.startsWith('core-exit:')) return 'EasyTier 内核已退出，退出码 ' + text.slice(10) + '。';
+    if (text === 'rpc-timeout') return 'EasyTier 内核启动超时，未监听管理端口，请检查网络及节点配置。';
+    return 'EasyTier 未能启动，请检查虚拟网卡权限及节点配置。';
+  }
+
+  function doneMessage(reason) {
+    if (reason === 'owner-exit') return '宿主进程已退出，EasyTier 已停止。';
+    return 'EasyTier 已停止。';
+  }
+
+  async function finishCompletedRun(id, dir, doneText) {
+    const errorText = await readText(path.join(dir, 'error'));
+    await removeActiveIfMatch(id);
+    const reason = doneText.trim();
+    if (errorText && errorText.trim()) {
+      update('stopped', workerError(errorText.trim()));
+    } else if (reason === 'owner-exit') {
+      note('上次连接随宿主进程退出而停止。');
+    }
+    await pruneRuns(id);
+    await logFlushing?.catch(() => {});
+  }
+
+  function ensureRestored() {
+    if (!restorePromise) restorePromise = doRestore();
+    return restorePromise;
+  }
+
+  async function doRestore() {
+    try {
+      const savedLog = await readJson(logPath);
+      if (Array.isArray(savedLog)) {
+        const valid = savedLog
+          .filter((entry) => entry && typeof entry.time === 'string' && typeof entry.text === 'string')
+          .map((entry) => ({ time: entry.time, text: entry.text }));
+        log.splice(0, log.length, ...valid, ...log);
+        while (log.length > 60) log.shift();
+      }
+    } catch {
+      // ignore invalid or missing events.json
+    }
+
+    let previous = null;
+    try {
+      previous = await readJson(activePath);
+    } catch {
+      return;
+    }
+    if (!previous || typeof previous.id !== 'string' || !/^[a-f0-9-]{36}$/.test(previous.id)) return;
+
+    const previousDir = runPath(previous.id);
+    let doneText = await readText(path.join(previousDir, 'done'));
+    if (doneText !== null) {
+      await finishCompletedRun(previous.id, previousDir, doneText);
+      return;
+    }
+
+    const stopExists = (await readText(path.join(previousDir, 'stop'))) !== null;
+    const oldWorker = await readJson(path.join(previousDir, 'worker.json')).catch(() => null);
+    let oldCore = await readJson(path.join(previousDir, 'core.json')).catch(() => null);
+    let ready = await readJson(path.join(previousDir, 'ready.json')).catch(() => null);
+    const workerAlive = oldWorker
+      ? await runtime.processMatches(oldWorker, 'powershell').catch(() => false)
+      : false;
+
+    if (stopExists) {
+      if (workerAlive && closing) {
+        ticket = { id: previous.id, dir: previousDir, launched: true };
+        if (ready && Number.isInteger(ready.port) && ready.port > 0) ticket.rpc = ready;
+      }
+      return;
+    }
+
+    if (workerAlive) {
+      if (!ready && !closing && Date.now() - Number(previous.created || 0) < 30000) {
+        const deadline = Date.now() + 5000;
+        while (!closing && Date.now() < deadline) {
+          await delay(200);
+          if (closing) break;
+          doneText = await readText(path.join(previousDir, 'done'));
+          if (doneText !== null) break;
+          ready = await readJson(path.join(previousDir, 'ready.json')).catch(() => null);
+          if (!oldCore) oldCore = await readJson(path.join(previousDir, 'core.json')).catch(() => null);
+          if (ready && oldCore) break;
+        }
+        if (doneText !== null) {
+          await finishCompletedRun(previous.id, previousDir, doneText);
+          return;
+        }
+      }
+
+      const coreAlive = oldCore
+        ? await runtime.processMatches(oldCore, 'easytier-core').catch(() => false)
+        : false;
+      if (ready && Number.isInteger(ready.port) && ready.port > 0 && coreAlive) {
+        ticket = { id: previous.id, dir: previousDir, launched: true, rpc: ready };
+        const savedCfg = await readJson(configPath).catch(() => null);
+        network = (typeof previous.network === 'string' && previous.network) || savedCfg?.name || '';
+        phase = 'running';
+        message = '';
+        lastLive = null;
+        note('检测到后台运行中的 EasyTier 连接，已自动恢复。');
+        await pruneRuns(previous.id);
+        await logFlushing?.catch(() => {});
+        return;
+      }
+      if (closing) {
+        ticket = { id: previous.id, dir: previousDir, launched: true };
+      }
+      return;
+    }
+
+    const createdAt = Number(previous.created);
+    const staleWithoutWorker = Number.isFinite(createdAt) ? Date.now() - createdAt >= 95000 : true;
+    const coreStillAlive = oldCore
+      ? await runtime.processMatches(oldCore, 'easytier-core').catch(() => true)
+      : false;
+    if ((oldWorker || staleWithoutWorker) && !coreStillAlive) {
+      await removeActiveIfMatch(previous.id);
+      await pruneRuns(previous.id);
+    }
   }
 
   async function recover() {
@@ -304,10 +504,10 @@ function createService(dataDir, setBusy = () => {}) {
     const previousDir = runPath(previous.id);
     if (await readText(path.join(previousDir, 'done')) === null) {
       const oldWorker = await readJson(path.join(previousDir, 'worker.json'));
-      if (await processMatches(oldWorker, 'powershell') || (!oldWorker && Date.now() - previous.created < 95000)) {
+      if (await runtime.processMatches(oldWorker, 'powershell') || (!oldWorker && Date.now() - previous.created < 95000)) {
         throw new Error('已有本插件实例正在启动、运行或退出，请稍后重试。');
       }
-      if (await processMatches(await readJson(path.join(previousDir, 'core.json')), 'easytier-core')) {
+      if (await runtime.processMatches(await readJson(path.join(previousDir, 'core.json')), 'easytier-core')) {
         throw new Error('检测到上次异常退出遗留的 EasyTier 内核，请先结束该插件实例或重启 Windows。');
       }
       try { await stopRun({ dir: previousDir }); }
@@ -317,17 +517,26 @@ function createService(dataDir, setBusy = () => {}) {
   }
 
   async function launch(current) {
-    const command = "& " + quote(worker) + ' ' + quote(current.dir) + ' ' + quote(core) + ' ' + process.pid + ' ';
+    const target = runtime.resolveOwnerTarget();
+    const pid = Number.isSafeInteger(target?.pid) && target.pid > 0 ? target.pid : process.pid;
+    const fallbackPid = Number.isSafeInteger(target?.fallbackPid) && target.fallbackPid > 0 ? target.fallbackPid : process.pid;
+    const prefix = '& ' + quote(worker) + ' ' + quote(current.dir) + ' ' + quote(core);
+    const lookupParent = pid !== fallbackPid
+      ? `try{$parent=Get-Process -Id ${pid} -ErrorAction Stop; if(${target?.requireSameName ? '$parent.ProcessName -eq $self.ProcessName' : '$true'}){$owner=$parent}}catch{}; `
+      : '';
     const launch = "$ErrorActionPreference='Stop'; " +
       "$admin=([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator); " +
-      "$ticks=(Get-Process -Id " + process.pid + ").StartTime.ToUniversalTime().Ticks.ToString(); " +
-      "$encoded=[Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes(" + quote(command) + "+$ticks)); " +
+      `$self=Get-Process -Id ${fallbackPid}; $owner=$self; ` +
+      lookupParent +
+      "$ticks=$owner.StartTime.ToUniversalTime().Ticks.ToString(); " +
+      "$cmd=" + quote(prefix) + "+' '+$owner.Id+' '+$ticks; " +
+      "$encoded=[Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($cmd)); " +
       "$options=@{FilePath=" + quote(powershell) + ";ArgumentList=('-NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand '+$encoded);WindowStyle='Hidden';PassThru=$true}; " +
       "if(!$admin){$options.Verb='RunAs'}; (Start-Process @options).Id";
     current.launching = true;
     try {
       setBusy(true);
-      await ps(launch, { timeout: 90000 });
+      await runtime.ps(launch, { timeout: 90000 });
       current.launched = true;
     } catch {
       throw new Error('EasyTier 管理员授权未完成，请重新连接。');
@@ -337,14 +546,10 @@ function createService(dataDir, setBusy = () => {}) {
     }
   }
 
-  function workerError(value) {
-    if (value?.startsWith('core-exit:')) return 'EasyTier 内核已退出，退出码 ' + value.slice(10) + '。';
-    return 'EasyTier 未能启动，请检查虚拟网卡权限及节点配置。';
-  }
-
   function connect() {
     return exclusive(async () => {
       await prepare();
+      await ensureRestored();
       if (ticket) throw new Error('请先断开当前连接。');
       const saved = await readJson(configPath);
       if (!saved?.protectedSecret) throw new Error('请先保存网络名称、密钥和节点地址。');
@@ -359,9 +564,11 @@ function createService(dataDir, setBusy = () => {}) {
       const current = { id, dir: runPath(id) };
       await fs.mkdir(current.dir, { recursive: true });
       await writeJson(path.join(current.dir, 'request.json'), saved);
-      await fs.writeFile(activePath, JSON.stringify({ id, created: Date.now() }), { flag: 'wx' });
+      await fs.writeFile(activePath, JSON.stringify({ id, created: Date.now(), network: saved.name }), { flag: 'wx' });
       ticket = current;
+      lastLive = null;
       network = saved.name;
+      await pruneRuns(id);
       update('starting', '正在启动 EasyTier…');
       try {
         await launch(current);
@@ -384,6 +591,7 @@ function createService(dataDir, setBusy = () => {}) {
   }
 
   async function disconnect() {
+    await ensureRestored();
     if (!ticket) return;
     const current = ticket;
     update('stopping', '正在断开连接…');
@@ -392,29 +600,43 @@ function createService(dataDir, setBusy = () => {}) {
     await clearTicket(current);
     network = '';
     update('stopped', '已断开连接。');
+    await logFlushing?.catch(() => {});
   }
 
-  function status() {
+  async function checkStopped(current) {
+    const doneReason = await readText(path.join(current.dir, 'done'));
+    if (doneReason === null) return false;
+    const error = await readText(path.join(current.dir, 'error'));
+    if (ticket === current && ['running', 'error'].includes(phase)) {
+      await clearTicket(current);
+      update('stopped', error && error.trim() ? workerError(error.trim()) : doneMessage(doneReason.trim()));
+      await logFlushing?.catch(() => {});
+    }
+    return true;
+  }
+
+  async function status(options = {}) {
+    await ensureRestored();
     const current = ticket;
     const snapshot = (fields = {}) => ({ phase, message, network, ip: '', peers: [], ...fields });
-    if (!current || !['running', 'error'].includes(phase)) return Promise.resolve(snapshot());
+    if (!current || !['running', 'error'].includes(phase)) return snapshot();
+    const lightweight = Boolean(options?.lightweight);
+    if (lightweight) {
+      if (await checkStopped(current)) return snapshot();
+      if (phase !== 'running') return snapshot();
+      return lastLive ? snapshot(lastLive) : snapshot({ phase: 'waiting', message: '' });
+    }
     if (polling && pollingTicket === current) return polling;
     pollingTicket = current;
     const request = (async () => {
-      if (await readText(path.join(current.dir, 'done')) !== null) {
-        const error = await readText(path.join(current.dir, 'error'));
-        if (ticket === current && ['running', 'error'].includes(phase)) {
-          await clearTicket(current);
-          update('stopped', error ? workerError(error) : 'EasyTier 已停止。');
-        }
-        return snapshot();
-      }
+      if (await checkStopped(current)) return snapshot();
       if (phase !== 'running') return snapshot();
       try {
-        const result = parsePeers(await run(cli, ['-p', '127.0.0.1:' + current.rpc.port, '-o', 'json', 'peer'], { timeout: 5000 }));
+        const result = parsePeers(await runtime.run(cli, ['-p', '127.0.0.1:' + current.rpc.port, '-o', 'json', 'peer'], { timeout: 5000 }));
         if (ticket !== current || phase !== 'running') return snapshot();
         const next = !result.ip ? 'waiting' : result.peers.length ? 'connected' : 'ready';
-        return snapshot({ ...result, phase: next, message: result.ip ? '' : '正在等待分配虚拟 IP…' });
+        lastLive = { ...result, phase: next, message: result.ip ? '' : '正在等待分配虚拟 IP…' };
+        return snapshot(lastLive);
       } catch {
         if (ticket !== current || phase !== 'running') return snapshot();
         return snapshot({ phase: 'waiting', message: '暂未读取到 EasyTier 节点状态。' });
@@ -432,12 +654,18 @@ function createService(dataDir, setBusy = () => {}) {
     async shutdown() {
       closing = true;
       downloadController?.abort();
-      if (ticket) await fs.writeFile(path.join(ticket.dir, 'stop'), '');
+      await ensureRestored().catch(() => {});
+      if (ticket) await fs.writeFile(path.join(ticket.dir, 'stop'), '').catch(() => {});
       await pending?.catch(() => {});
-      try { await disconnect(); }
-      catch (error) { closing = false; throw error; }
+      try {
+        await disconnect();
+        await logFlushing?.catch(() => {});
+      } catch (error) {
+        closing = false;
+        throw error;
+      }
     },
   };
 }
 
-module.exports = { createService, normalizeConfig, parsePeers, matchesProcessSnapshot, normalizeProcessName, processMatches, version, variant };
+module.exports = { createService, normalizeConfig, parsePeers, matchesProcessSnapshot, normalizeProcessName, processMatches, resolveOwnerTarget, version, variant };
