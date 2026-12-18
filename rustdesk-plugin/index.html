@@ -1,0 +1,418 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'none'; media-src 'none'; object-src 'none'; base-uri 'none'; frame-src 'none'; child-src 'none'; form-action 'none'">
+  <meta name="color-scheme" content="light">
+  <title>RustDesk 远程桌面</title>
+  <link rel="stylesheet" href="./styles.css">
+  <script src="./app.js" defer></script>
+</head>
+<body>
+  <svg class="icon-library" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"><defs>
+    <symbol id="i-play" viewBox="0 0 24 24"><path d="m9 5 11 7-11 7V5Z"/></symbol>
+    <symbol id="i-stop" viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="1.5"/></symbol>
+    <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M20 11a8 8 0 0 0-14.6-4M20 4v5h-5M4 13a8 8 0 0 0 14.6 4M4 20v-5h5"/></symbol>
+    <symbol id="i-copy" viewBox="0 0 24 24"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M15 5.5V4a1 1 0 0 0-1-1H4a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h1.5"/></symbol>
+    <symbol id="i-external" viewBox="0 0 24 24"><path d="M14 3h7v7m0-7L11 13M10 4H4v16h16v-6"/></symbol>
+    <symbol id="i-download" viewBox="0 0 24 24"><path d="M12 3v12m-4.5-4.5L12 15l4.5-4.5M4 16v4h16v-4"/></symbol>
+    <symbol id="i-folder" viewBox="0 0 24 24"><path d="M3 7V5h6l2 3h10v12H3V7Z"/></symbol>
+    <symbol id="i-alert" viewBox="0 0 24 24"><path d="M12 3 2 21h20L12 3Z"/><path d="M12 9v5m0 3v1"/></symbol>
+    <symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 3l7 3v5.5c0 4.8-2.9 7.8-7 9.5-4.1-1.7-7-4.7-7-9.5V6l7-3Z"/><path d="m9 12 2.2 2.2L15.5 10"/></symbol>
+    <symbol id="i-server" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="7" rx="1.5"/><rect x="3" y="13" width="18" height="7" rx="1.5"/><path d="M7 7.5h.01M7 16.5h.01M11 7.5h6M11 16.5h6"/></symbol>
+    <symbol id="i-chevron" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+    <symbol id="i-terminal" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="m7 9 3 3-3 3m6 0h4"/></symbol>
+    <symbol id="i-monitor" viewBox="0 0 24 24"><rect x="2.5" y="4" width="19" height="13" rx="2"/><path d="M8 21h8M12 17v4"/></symbol>
+    <symbol id="i-file" viewBox="0 0 24 24"><path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9l-6-6Z"/><path d="M14 3v6h6"/></symbol>
+    <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+    <symbol id="i-pin" viewBox="0 0 24 24"><path d="M12 17v5M7 4h10l-1.5 6 2.5 3v1H6v-1l2.5-3L7 4Z"/></symbol>
+    <symbol id="i-trash" viewBox="0 0 24 24"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/></symbol>
+    <symbol id="i-edit" viewBox="0 0 24 24"><path d="M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></symbol>
+  </defs></svg>
+
+  <div class="app-shell">
+    <header class="app-header">
+      <div class="brand">
+        <img class="brand-logo" src="logo.png" alt="">
+        <div class="brand-text">
+          <h1>RustDesk 远程桌面</h1>
+        </div>
+      </div>
+      <div class="header-right">
+        <span id="kernel-chip" class="chip chip-muted">未就绪</span>
+        <span id="phase-badge" class="phase-badge is-stopped" role="status" aria-live="polite">
+          <span class="status-dot" aria-hidden="true"></span>
+          <span id="phase-badge-text">已停止</span>
+        </span>
+      </div>
+    </header>
+
+    <div id="toast-bar" class="notice" role="status" aria-live="polite" hidden></div>
+    <div id="host-warning" class="notice notice-warn" role="note" hidden></div>
+
+    <main id="main">
+      <!-- 1. 主状态卡 -->
+      <section class="surface status-card" aria-labelledby="status-heading">
+        <div class="status-head">
+          <div class="status-main">
+            <span id="status-indicator" class="status-indicator is-stopped" aria-hidden="true"></span>
+            <div class="status-text">
+              <div class="status-title-row">
+                <h2 id="status-heading" class="status-title">未运行</h2>
+                <span id="mode-chip" class="chip chip-muted">未启动</span>
+              </div>
+              <p id="status-subtitle" class="status-subtitle" hidden></p>
+            </div>
+          </div>
+          <div class="status-actions">
+            <button id="primary-runtime-btn" class="button button-primary" type="button">
+              <svg class="icon" aria-hidden="true"><use id="primary-runtime-icon" href="#i-shield"/></svg>
+              <span id="primary-runtime-label">安装服务</span>
+            </button>
+            <button id="refresh-btn" class="icon-button icon-button-md" type="button" title="刷新状态" aria-label="刷新状态">
+              <svg class="icon" aria-hidden="true"><use href="#i-refresh"/></svg>
+            </button>
+          </div>
+        </div>
+
+        <dl class="status-facts">
+          <div class="fact-block">
+            <dt>本机 ID</dt>
+            <dd class="fact-ip-row">
+              <span id="self-id" class="mono">—</span>
+              <button id="copy-self-id" class="icon-button" type="button" title="复制本机 ID" hidden>
+                <svg class="icon" aria-hidden="true"><use href="#i-copy"/></svg>
+              </button>
+            </dd>
+          </div>
+          <div class="fact-block">
+            <dt>服务器</dt>
+            <dd class="fact-server-row">
+              <span id="server-summary-val" class="mono">官方公共服务器</span>
+              <span id="server-key-chip" class="chip chip-muted" hidden></span>
+            </dd>
+          </div>
+          <div class="fact-block">
+            <dt>验证方式</dt>
+            <dd id="verify-method-text">—</dd>
+          </div>
+        </dl>
+
+        <div class="quick-toggles">
+          <label class="switch-field compact-switch" title="打开插件时自动启动被控，可配合轻匣后台运行与随轻匣启动">
+            <input id="auto-start-portable" type="checkbox">
+            <span class="switch-track" aria-hidden="true"></span>
+            <span class="switch-text">打开时自动启动</span>
+          </label>
+          <label class="switch-field compact-switch" title="开启后电脑重启即可在锁屏前自动启动无人值守服务">
+            <input id="boot-auto-start" type="checkbox">
+            <span class="switch-track" aria-hidden="true"></span>
+            <span class="switch-text">开机自启</span>
+          </label>
+          <label class="switch-field compact-switch" title="开启端口 21118，支持 EasyTier / Tailscale / 局域网直连">
+            <input id="direct-server-toggle" type="checkbox">
+            <span class="switch-track" aria-hidden="true"></span>
+            <span class="switch-text">直接 IP 访问</span>
+          </label>
+        </div>
+
+        <p id="status-error" class="status-error" role="alert" hidden>
+          <svg class="icon" aria-hidden="true"><use href="#i-alert"/></svg>
+          <span id="status-error-text"></span>
+        </p>
+      </section>
+
+      <!-- 2. 诊断提示 -->
+      <section id="diagnostics-list" class="diagnostics-list" hidden aria-label="环境诊断提示"></section>
+
+      <!-- 3. 快速连接与设备簿 -->
+      <section class="surface panel-card" aria-labelledby="devices-heading">
+        <div class="panel-head">
+          <div class="panel-title-row">
+            <h2 id="devices-heading">快速连接与设备簿</h2>
+            <span id="devices-count-chip" class="chip chip-muted" hidden>0</span>
+          </div>
+          <div class="panel-head-actions">
+            <button id="import-peers-btn" class="button button-secondary button-sm" type="button" title="从本机历史连接记录导入">
+              <svg class="icon" aria-hidden="true"><use href="#i-download"/></svg>
+              <span>导入历史</span>
+            </button>
+            <button id="toggle-add-device-btn" class="button button-primary button-sm" type="button">
+              <svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg>
+              <span>新增</span>
+            </button>
+          </div>
+        </div>
+
+        <form id="quick-connect-form" class="quick-connect-bar">
+          <div class="quick-connect-input-wrap">
+            <input id="quick-connect-id" class="mono" type="text" placeholder="输入目标设备 ID">
+          </div>
+          <button id="quick-connect-btn" class="button button-primary" type="submit">
+            <svg class="icon" aria-hidden="true"><use href="#i-monitor"/></svg>
+            <span>连接</span>
+          </button>
+          <button id="quick-transfer-btn" class="button button-secondary" type="button">
+            <svg class="icon" aria-hidden="true"><use href="#i-file"/></svg>
+            <span>传文件</span>
+          </button>
+        </form>
+
+        <!-- 新增 / 编辑设备表单 -->
+        <form id="device-form" class="device-editor" hidden>
+          <div class="editor-head">
+            <strong id="device-editor-title">新增设备</strong>
+            <button id="cancel-device-btn" class="button button-secondary button-sm" type="button">取消</button>
+          </div>
+          <div class="form-grid form-grid-3">
+            <label class="field">
+              <span>设备 ID *</span>
+              <input id="dev-id" class="mono" type="text" placeholder="6~15 位数字" required>
+            </label>
+            <label class="field">
+              <span>名称 *</span>
+              <input id="dev-name" type="text" placeholder="如：公司电脑">
+            </label>
+            <label class="field">
+              <span>分组</span>
+              <input id="dev-group" type="text" placeholder="常用 / 公司 / 家里">
+            </label>
+          </div>
+          <div class="form-grid form-grid-2">
+            <label class="field">
+              <span>备注</span>
+              <input id="dev-note" type="text" placeholder="可选备注">
+            </label>
+            <div class="editor-submit-row">
+              <label class="switch-field compact-switch">
+                <input id="dev-pinned" type="checkbox">
+                <span class="switch-track" aria-hidden="true"></span>
+                <span class="switch-text">置顶</span>
+              </label>
+              <button class="button button-primary button-sm" type="submit">保存</button>
+            </div>
+          </div>
+        </form>
+
+        <div id="devices-toolbar" class="devices-toolbar" hidden>
+          <div id="group-tabs" class="peers-filter"></div>
+          <input id="device-search" class="search-input" type="search" placeholder="搜索设备…">
+        </div>
+
+        <div id="devices-table-wrap" class="table-wrap" hidden>
+          <table>
+            <thead>
+              <tr>
+                <th>设备名称</th>
+                <th>设备 ID</th>
+                <th>分组</th>
+                <th>操作</th>
+              </tr>
+            </thead>
+            <tbody id="devices-tbody"></tbody>
+          </table>
+        </div>
+        <p id="devices-empty" class="empty">暂无设备，可输入上方 ID 连接或点「导入历史」</p>
+      </section>
+
+      <!-- 4. 安全与服务设置 -->
+      <details id="service-panel" class="surface settings-panel">
+        <summary class="panel-summary">
+          <span class="summary-icon"><svg class="icon" aria-hidden="true"><use href="#i-shield"/></svg></span>
+          <span class="summary-text">
+            <span class="summary-title">安全与服务设置</span>
+            <span id="service-panel-summary" class="summary-meta">密码策略、临时便携与服务管理</span>
+          </span>
+          <svg class="icon summary-chevron" aria-hidden="true"><use href="#i-chevron"/></svg>
+        </summary>
+        <div class="panel-body">
+          <form id="security-form" class="security-bar">
+            <div class="security-fields">
+              <label class="inline-field">
+                <span>验证方式</span>
+                <select id="verification-method">
+                  <option value="use-permanent-password">仅固定密码</option>
+                  <option value="use-both-passwords">一次性 + 固定密码</option>
+                  <option value="use-temporary-password">仅一次性密码</option>
+                </select>
+              </label>
+              <label class="inline-field">
+                <span>固定密码</span>
+                <input id="permanent-password-input" type="password" placeholder="留空则仅修改验证方式" autocomplete="new-password">
+              </label>
+            </div>
+            <div class="actions-row">
+              <button id="apply-security-btn" class="button button-primary button-sm" type="submit">保存设置</button>
+              <button id="secondary-runtime-btn" class="button button-secondary button-sm" type="button">
+                <svg class="icon" aria-hidden="true"><use id="secondary-runtime-icon" href="#i-play"/></svg>
+                <span id="secondary-runtime-label">绿色临时启动</span>
+              </button>
+              <button id="restart-svc-btn" class="button button-secondary button-sm" type="button" hidden>
+                <svg class="icon" aria-hidden="true"><use href="#i-refresh"/></svg>
+                <span>重启服务</span>
+              </button>
+              <button id="open-gui-btn" class="button button-secondary button-sm" type="button">
+                <svg class="icon" aria-hidden="true"><use href="#i-external"/></svg>
+                <span>原生界面</span>
+              </button>
+              <button id="uninstall-svc-btn" class="button button-danger-soft button-sm" type="button" hidden>卸载服务</button>
+            </div>
+          </form>
+
+          <div id="uninstall-confirm" class="inline-confirm" hidden>
+            <span>确认卸载 RustDesk 系统服务？</span>
+            <div class="inline-confirm-actions">
+              <button id="confirm-uninstall-btn" class="button button-danger button-sm" type="button">确认卸载</button>
+              <button id="cancel-uninstall-btn" class="button button-secondary button-sm" type="button">取消</button>
+            </div>
+          </div>
+        </div>
+      </details>
+
+      <!-- 5. 自建服务器 -->
+      <details id="server-panel" class="surface settings-panel">
+        <summary class="panel-summary">
+          <span class="summary-icon"><svg class="icon" aria-hidden="true"><use href="#i-server"/></svg></span>
+          <span class="summary-text">
+            <span class="summary-title">自建服务器</span>
+            <span id="server-panel-summary" class="summary-meta">检查中…</span>
+          </span>
+          <span id="server-mode-flag" class="chip chip-muted">公共</span>
+          <svg class="icon summary-chevron" aria-hidden="true"><use href="#i-chevron"/></svg>
+        </summary>
+        <div class="panel-body">
+          <form id="server-form" class="server-form">
+            <div class="form-grid form-grid-2">
+              <label class="field">
+                <span>ID 服务器</span>
+                <input id="srv-host" class="mono" type="text" placeholder="如：1.2.3.4">
+              </label>
+              <label class="field">
+                <span>中继服务器</span>
+                <input id="srv-relay" class="mono" type="text" placeholder="同机可留空">
+              </label>
+              <label class="field">
+                <span>API 服务器</span>
+                <input id="srv-api" class="mono" type="text" placeholder="可选">
+              </label>
+              <label class="field">
+                <span>Key</span>
+                <div class="input-with-btn">
+                  <input id="srv-key" class="mono" type="password" placeholder="服务端公钥">
+                  <button id="toggle-srv-key-btn" class="button button-secondary button-sm" type="button">显示</button>
+                </div>
+              </label>
+            </div>
+
+            <div class="form-grid form-grid-2">
+              <label class="field">
+                <span>方案名称</span>
+                <input id="srv-name" type="text" placeholder="保存方案时填写">
+              </label>
+              <div class="field-checkbox-wrap">
+                <label class="switch-field compact-switch">
+                  <input id="srv-direct" type="checkbox">
+                  <span class="switch-track" aria-hidden="true"></span>
+                  <span class="switch-text">允许直接 IP 访问</span>
+                </label>
+              </div>
+            </div>
+
+            <div class="actions-row">
+              <button id="apply-server-btn" class="button button-primary button-sm" type="submit">应用配置</button>
+              <button id="save-profile-btn" class="button button-secondary button-sm" type="button">保存方案</button>
+              <button id="toggle-import-code-btn" class="button button-secondary button-sm" type="button">导入配置码</button>
+              <button id="copy-config-code-btn" class="button button-secondary button-sm" type="button">复制配置码</button>
+              <button id="reset-public-btn" class="button button-danger-soft button-sm" type="button">恢复公共</button>
+            </div>
+          </form>
+
+          <div id="import-code-box" class="import-code-box" hidden>
+            <label class="field">
+              <span>配置码</span>
+              <div class="input-with-btn">
+                <input id="import-code-input" class="mono" type="text" placeholder="粘贴配置码">
+                <button id="parse-code-btn" class="button button-primary button-sm" type="button">解析填充</button>
+                <button id="cancel-code-btn" class="button button-secondary button-sm" type="button">关闭</button>
+              </div>
+            </label>
+          </div>
+
+          <div class="profiles-section">
+            <div class="profiles-head">
+              <h3>已保存方案</h3>
+            </div>
+            <div id="profiles-list" class="profiles-list"></div>
+            <p id="profiles-empty" class="empty" hidden>暂无已保存方案</p>
+          </div>
+        </div>
+      </details>
+
+      <!-- 6. 内核管理 -->
+      <details id="kernel-panel" class="surface settings-panel">
+        <summary class="panel-summary">
+          <span class="summary-icon"><svg class="icon" aria-hidden="true"><use href="#i-download"/></svg></span>
+          <span class="summary-text">
+            <span class="summary-title">内核管理</span>
+            <span id="kernel-summary" class="summary-meta">检查中…</span>
+          </span>
+          <span id="kernel-flag" class="chip chip-warn" hidden>未就绪</span>
+          <svg class="icon summary-chevron" aria-hidden="true"><use href="#i-chevron"/></svg>
+        </summary>
+        <div class="panel-body">
+          <div class="kernel-info-grid">
+            <div class="kernel-path-box">
+              <span class="field-label">内核路径</span>
+              <code id="kernel-path-text" class="mono">—</code>
+              <span id="kernel-meta-text" class="fact-sub">未就绪</span>
+            </div>
+          </div>
+
+          <div id="download-progress-wrap" class="progress-wrap" hidden>
+            <div class="progress-meta">
+              <span id="download-progress-text">准备下载…</span>
+              <span id="download-progress-pct">0%</span>
+            </div>
+            <div class="progress-track">
+              <div id="download-progress-bar" class="progress-fill"></div>
+            </div>
+          </div>
+
+          <div class="actions-row">
+            <button id="download-kernel-btn" class="button button-primary button-sm" type="button">
+              <svg class="icon" aria-hidden="true"><use href="#i-download"/></svg>
+              <span id="download-kernel-label">下载内核</span>
+            </button>
+            <button id="check-release-btn" class="button button-secondary button-sm" type="button">检查更新</button>
+            <button id="pick-exe-btn" class="button button-secondary button-sm" type="button">
+              <svg class="icon" aria-hidden="true"><use href="#i-folder"/></svg>
+              <span>手动选择</span>
+            </button>
+            <button id="clear-exe-btn" class="button button-secondary button-sm" type="button" hidden>恢复默认目录</button>
+            <button id="open-data-dir-btn" class="button button-secondary button-sm" type="button">数据目录</button>
+          </div>
+        </div>
+      </details>
+
+      <!-- 7. 运行日志 -->
+      <details id="logs-panel" class="surface settings-panel">
+        <summary class="panel-summary">
+          <span class="summary-icon"><svg class="icon" aria-hidden="true"><use href="#i-terminal"/></svg></span>
+          <span class="summary-text">
+            <span class="summary-title">运行日志</span>
+            <span id="logs-summary" class="summary-meta">0 条</span>
+          </span>
+          <svg class="icon summary-chevron" aria-hidden="true"><use href="#i-chevron"/></svg>
+        </summary>
+        <div class="panel-body">
+          <div class="actions-row logs-toolbar">
+            <button id="clear-logs-btn" class="button button-secondary button-sm" type="button">清空</button>
+          </div>
+          <pre id="logs-box" class="logs-box mono">暂无日志。</pre>
+        </div>
+      </details>
+    </main>
+  </div>
+</body>
+</html>

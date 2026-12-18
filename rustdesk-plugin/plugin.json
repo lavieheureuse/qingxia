@@ -1,0 +1,18 @@
+{
+  "id": "com.qingxia.rustdesk",
+  "main": "index.html",
+  "preload": "preload.js",
+  "logo": "logo.png",
+  "pluginSetting": {
+    "single": true,
+    "height": 740,
+    "outKill": false
+  },
+  "features": [
+    {
+      "code": "rustdesk",
+      "description": "RustDesk 远程桌面：无人值守被控、自建 ID/中继服务器管理与本地设备簿",
+      "cmds": ["RustDesk 远程桌面", "rustdesk", "远程桌面", "远控"]
+    }
+  ]
+}

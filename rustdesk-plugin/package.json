@@ -1,0 +1,16 @@
+{
+  "name": "rustdesk-plugin",
+  "version": "1.0.0",
+  "private": true,
+  "description": "RustDesk 远程桌面 · 轻匣插件（无人值守被控、自建服务器与设备簿）",
+  "type": "commonjs",
+  "engines": {
+    "node": ">=18"
+  },
+  "scripts": {
+    "test": "node --test tests/codec.test.cjs tests/config.test.cjs tests/redact.test.cjs tests/binary.test.cjs tests/runtime.test.cjs tests/service.test.cjs",
+    "check": "node scripts/check.cjs",
+    "icon": "node scripts/make-icon.cjs"
+  },
+  "dependencies": {}
+}
