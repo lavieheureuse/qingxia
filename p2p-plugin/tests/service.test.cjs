@@ -229,3 +229,102 @@ test('worker.ps1 passes PowerShell AST syntax check with zero parse errors', asy
   });
   assert.equal(stdout, '0');
 });
+
+test('autoConnect defaults to false, supports partial config, and is preserved across save()', async () => {
+  await withTempDir(async (dataDir) => {
+    const service = createService(dataDir, () => {}, {
+      ps: async () => 'enc-secret',
+    });
+
+    assert.deepEqual(await service.config(), {
+      name: '',
+      hostname: '',
+      peer: '',
+      ipv4: '',
+      kcp: false,
+      ipv6: true,
+      autoConnect: false,
+      hasSecret: false,
+    });
+
+    const partial = await service.setAutoConnect(true);
+    assert.deepEqual(partial, {
+      name: '',
+      hostname: '',
+      peer: '',
+      ipv4: '',
+      kcp: false,
+      ipv6: true,
+      autoConnect: true,
+      hasSecret: false,
+    });
+    await assert.rejects(service.connect(), /请先保存网络名称、密钥和节点地址。/);
+
+    const saved = await service.save({
+      name: 'foolsnet',
+      hostname: 'DESKTOP-TEST',
+      peer: 'tcp://127.0.0.1:11010',
+      ipv4: '10.126.126.1/24',
+      kcp: true,
+      ipv6: false,
+      secret: 'my-secret',
+    });
+    assert.deepEqual(saved, {
+      name: 'foolsnet',
+      hostname: 'DESKTOP-TEST',
+      peer: 'tcp://127.0.0.1:11010',
+      ipv4: '10.126.126.1/24',
+      kcp: true,
+      ipv6: false,
+      autoConnect: true,
+      hasSecret: true,
+    });
+
+    const disabled = await service.setAutoConnect(false);
+    assert.equal(disabled.autoConnect, false);
+    assert.equal(disabled.name, 'foolsnet');
+    assert.equal(disabled.hostname, 'DESKTOP-TEST');
+    assert.equal(disabled.peer, 'tcp://127.0.0.1:11010');
+    assert.equal(disabled.ipv4, '10.126.126.1/24');
+    assert.equal(disabled.kcp, true);
+    assert.equal(disabled.ipv6, false);
+    assert.equal(disabled.hasSecret, true);
+
+    const rawConfig = JSON.parse(await fs.readFile(path.join(dataDir, 'config.json'), 'utf8'));
+    assert.equal(rawConfig.protectedSecret, 'enc-secret');
+    assert.equal(rawConfig.autoConnect, false);
+
+    assert.ok(service.log().some((entry) => entry.text.includes('已开启启动插件时自动连接')));
+    assert.ok(service.log().some((entry) => entry.text.includes('已关闭启动插件时自动连接')));
+
+    const savedEvents = JSON.parse(await fs.readFile(path.join(dataDir, 'events.json'), 'utf8'));
+    assert.ok(savedEvents.some((entry) => entry.text.includes('已开启启动插件时自动连接')));
+    assert.ok(savedEvents.some((entry) => entry.text.includes('已关闭启动插件时自动连接')));
+  });
+});
+
+test('legacy config.json without autoConnect reads back as false', async () => {
+  await withTempDir(async (dataDir) => {
+    await fs.writeFile(path.join(dataDir, 'config.json'), JSON.stringify({
+      name: 'legacy-net',
+      peer: 'tcp://127.0.0.1:11010',
+      ipv4: '',
+      kcp: false,
+      ipv6: true,
+      protectedSecret: 'legacy-enc',
+    }));
+
+    const service = createService(dataDir, () => {});
+    const cfg = await service.config();
+    assert.deepEqual(cfg, {
+      name: 'legacy-net',
+      hostname: '',
+      peer: 'tcp://127.0.0.1:11010',
+      ipv4: '',
+      kcp: false,
+      ipv6: true,
+      autoConnect: false,
+      hasSecret: true,
+    });
+  });
+});

@@ -13,6 +13,7 @@ if (root && path.isAbsolute(root) && host.onPluginExit) {
   window.p2pNetwork = Object.freeze({
     config: () => service.config(),
     save: (values) => service.save(values),
+    setAutoConnect: (enabled) => service.setAutoConnect(enabled),
     connect: () => service.connect(),
     disconnect: () => service.disconnect(),
     status: (options) => service.status({ lightweight: Boolean(options?.lightweight) }),

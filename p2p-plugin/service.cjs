@@ -299,9 +299,20 @@ function createService(dataDir, setBusy = () => {}, deps = {}) {
 
   async function config() {
     const saved = await readJson(configPath);
-    if (!saved) return { name: '', hostname: '', peer: '', ipv4: '', kcp: false, ipv6: true, hasSecret: false };
-    const { protectedSecret, hostname = '', ...publicFields } = saved;
-    return { ...publicFields, hostname, hasSecret: Boolean(protectedSecret) };
+    if (!saved) {
+      return { name: '', hostname: '', peer: '', ipv4: '', kcp: false, ipv6: true, autoConnect: false, hasSecret: false };
+    }
+    const { protectedSecret, ...rest } = saved;
+    return {
+      name: typeof rest.name === 'string' ? rest.name : '',
+      hostname: typeof rest.hostname === 'string' ? rest.hostname : '',
+      peer: typeof rest.peer === 'string' ? rest.peer : '',
+      ipv4: typeof rest.ipv4 === 'string' ? rest.ipv4 : '',
+      kcp: rest.kcp === true,
+      ipv6: rest.ipv6 !== false,
+      autoConnect: rest.autoConnect === true,
+      hasSecret: Boolean(protectedSecret),
+    };
   }
 
   function save(raw) {
@@ -313,8 +324,25 @@ function createService(dataDir, setBusy = () => {}, deps = {}) {
       const protectedSecret = secret ? await protect(secret, runtime.ps) :
         (raw.keepSecret && existing?.name === fields.name ? existing.protectedSecret : null);
       if (!protectedSecret) throw new Error('请输入网络密钥。');
-      await writeJson(configPath, { ...fields, protectedSecret });
+      const autoConnect = typeof raw?.autoConnect === 'boolean'
+        ? raw.autoConnect
+        : existing?.autoConnect === true;
+      await writeJson(configPath, { ...fields, autoConnect, protectedSecret });
       note('连接配置已保存。');
+      await logFlushing?.catch(() => {});
+      return config();
+    });
+  }
+
+  function setAutoConnect(enabled) {
+    return exclusive(async () => {
+      await prepare();
+      await ensureRestored();
+      const next = Boolean(enabled);
+      const existing = await readJson(configPath);
+      const base = existing && typeof existing === 'object' ? existing : {};
+      await writeJson(configPath, { ...base, autoConnect: next });
+      note(next ? '已开启启动插件时自动连接。' : '已关闭启动插件时自动连接。');
       await logFlushing?.catch(() => {});
       return config();
     });
@@ -647,7 +675,7 @@ function createService(dataDir, setBusy = () => {}, deps = {}) {
   }
 
   return {
-    config, save, connect, status, kernelReady, log: () => log.slice(),
+    config, save, setAutoConnect, connect, status, kernelReady, log: () => log.slice(),
     install: (zip) => exclusive(() => installPackage(zip)),
     disconnect: () => exclusive(disconnect),
     resume: () => { closing = false; },

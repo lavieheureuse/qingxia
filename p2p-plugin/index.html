@@ -14,20 +14,30 @@
     <header class="brand"><img class="brand-icon" src="logo.png" alt=""><h1>P2P组网</h1></header>
 
     <section class="overview" aria-label="连接状态">
-      <div>
-        <div class="status-line" role="status">
-          <span class="status-dot disconnected" id="status-dot" aria-hidden="true"></span>
-          <strong id="status">未连接</strong><span class="network-name" id="network" hidden></span>
+      <div class="overview-main">
+        <div>
+          <div class="status-line" role="status">
+            <span class="status-dot disconnected" id="status-dot" aria-hidden="true"></span>
+            <strong id="status">未连接</strong><span class="network-name" id="network" hidden></span>
+          </div>
+          <div class="address-line">
+            <span>本机虚拟 IP：</span>
+            <strong class="mono" id="local-ip">—</strong>
+            <button type="button" class="text-button" id="copy-ip" hidden>复制</button>
+          </div>
         </div>
-        <div class="address-line">
-          <span>本机虚拟 IP：</span>
-          <strong class="mono" id="local-ip">—</strong>
-          <button type="button" class="text-button" id="copy-ip" hidden>复制</button>
+        <div class="connection-actions">
+          <button type="button" class="text-button" id="configuration">连接配置</button>
+          <button type="button" class="button primary" id="connection">连接</button>
         </div>
       </div>
-      <div class="connection-actions">
-        <button type="button" class="text-button" id="configuration">连接配置</button>
-        <button type="button" class="button primary" id="connection">连接</button>
+      <div class="overview-options">
+        <label class="switch-field">
+          <input type="checkbox" id="auto-connect" disabled>
+          <span class="switch-track" aria-hidden="true"></span>
+          <span class="switch-text">启动插件时自动连接</span>
+        </label>
+        <span class="switch-hint">配合“随轻匣启动”与“后台运行”可实现自启动</span>
       </div>
     </section>
     <p id="message" class="message" role="status" hidden></p>

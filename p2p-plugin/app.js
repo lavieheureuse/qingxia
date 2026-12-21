@@ -14,6 +14,10 @@ let busy = false;
 let refreshing = false;
 let startAfterSave = false;
 let keepSecret = false;
+let autoConnectEnabled = false;
+let hasSavedSecret = false;
+let configLoaded = false;
+let savingAutoConnect = false;
 let toastTimer;
 let pollTimer;
 let refreshPromise = null;
@@ -50,8 +54,11 @@ function render() {
   const connect = get('connection');
   connect.textContent = live ? '断开连接' : transitioning ? actions[state.phase] + '…' : '连接';
   connect.className = live ? 'button outline' : 'button primary';
-  connect.disabled = !api || busy || transitioning;
-  get('configuration').disabled = !api || busy || transitioning;
+  connect.disabled = !api || busy || savingAutoConnect || transitioning;
+  get('configuration').disabled = !api || busy || savingAutoConnect || transitioning;
+  const autoConnect = get('auto-connect');
+  autoConnect.checked = autoConnectEnabled;
+  autoConnect.disabled = !api || !configLoaded || busy || savingAutoConnect || transitioning;
   get('refresh').disabled = !api || busy || refreshing || !live || state.phase === 'error';
   showMessage(get('message'), state.message || '');
 
@@ -142,15 +149,20 @@ function copy(value) {
   toast('已复制 ' + value);
 }
 
-async function operate(work) {
-  if (!api || busy) return;
+async function operate(work, { forceFull } = {}) {
+  if (!api || busy || savingAutoConnect) return;
   busy = true;
   render();
   let failure = '';
   try { await work(); }
   catch (error) { failure = error.message; }
-  finally { busy = false; await refresh({ forceFull: true }); render(); }
-  if (failure) toast(failure);
+  finally {
+    busy = false;
+    await refresh({ forceFull: forceFull === undefined ? !document.hidden : forceFull });
+    if (failure && !state.message) state = { ...state, message: failure };
+    render();
+  }
+  if (failure && !document.hidden) toast(failure);
 }
 
 async function openSettings(connectAfter) {
@@ -195,6 +207,28 @@ get('connection').addEventListener('click', () => operate(async () => {
   else await api.connect();
 }));
 get('configuration').addEventListener('click', () => operate(() => openSettings(false)));
+get('auto-connect').addEventListener('change', async (event) => {
+  if (!api || !configLoaded || busy || savingAutoConnect) {
+    event.target.checked = autoConnectEnabled;
+    return;
+  }
+  const next = event.target.checked;
+  savingAutoConnect = true;
+  render();
+  try {
+    const updated = await api.setAutoConnect(next);
+    autoConnectEnabled = Boolean(updated.autoConnect);
+    hasSavedSecret = Boolean(updated.hasSecret);
+    toast(autoConnectEnabled
+      ? (hasSavedSecret ? '已开启启动插件时自动连接。' : '已开启自动连接，请先完成连接配置。')
+      : '已关闭启动插件时自动连接。');
+  } catch (error) {
+    toast(error.message || '保存自动连接设置失败。');
+  } finally {
+    savingAutoConnect = false;
+    render();
+  }
+});
 get('copy-ip').addEventListener('click', () => copy(state.ip));
 get('refresh').addEventListener('click', () => refresh({ forceFull: true }));
 get('open-logs').addEventListener('click', () => { renderLogs(); get('logs').showModal(); });
@@ -222,7 +256,10 @@ form.addEventListener('submit', async (event) => {
   saved.kcp = values.has('kcp');
   saved.ipv6 = values.has('ipv6');
   try {
-    await api.save(saved);
+    const updated = await api.save(saved);
+    autoConnectEnabled = Boolean(updated.autoConnect);
+    hasSavedSecret = Boolean(updated.hasSecret);
+    configLoaded = true;
     form.elements.secret.value = '';
     dialog.close();
     if (startAfterSave) await operate(() => api.connect());
@@ -246,7 +283,31 @@ window.addEventListener('blur', () => {
   schedulePoll();
 });
 
-render();
-if (api) {
-  refresh({ forceFull: !document.hidden });
-} else showMessage(get('message'), '请在轻匣中导入并打开此插件。');
+async function init() {
+  render();
+  if (!api) {
+    showMessage(get('message'), '请在轻匣中导入并打开此插件。');
+    return;
+  }
+  const [cfgResult] = await Promise.allSettled([
+    api.config(),
+    refresh({ forceFull: !document.hidden }),
+  ]);
+  if (cfgResult.status === 'fulfilled') {
+    autoConnectEnabled = Boolean(cfgResult.value.autoConnect);
+    hasSavedSecret = Boolean(cfgResult.value.hasSecret);
+    configLoaded = true;
+  } else if (!state.message) {
+    state = { ...state, message: cfgResult.reason?.message || '读取配置失败。' };
+  }
+  render();
+  if (configLoaded && autoConnectEnabled && hasSavedSecret && !busy && state.phase === 'stopped') {
+    await operate(async () => {
+      state = { ...state, phase: 'starting', message: '已开启自动连接，正在连接…' };
+      render();
+      await api.connect();
+    });
+  }
+}
+
+init();
