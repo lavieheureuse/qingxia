@@ -8,8 +8,8 @@
 - 📐 纸张大小：A3 / A4 / A5 / B5 / Letter / 自定义尺寸（毫米）
 - 📏 页边距：上 / 下 / 左 / 右 独立设置（毫米），预览区实时显示
 - 🧭 页面方向：纵向 / 横向
-- 🖨️ 选择打印机、打印份数、彩色/黑白、页码范围、缩放比例
-- ⚡ 静默批量打印（不弹打印对话框，逐个自动发送）
+- 🖨️ 选择打印机（含脱机状态提示）、自动探测局域网/Wi-Fi Direct 打印机（mDNS + WS-Discovery + 网关探测）、手动按 IP 探测添加、打印份数、彩色/黑白、页码范围、缩放比例
+- ⚡ 真·静默批量打印（使用 `StandardPrintController` 消除系统进度弹窗；多份 `.docx` 合并为单次 WPS 会话导出，图片 / PDF / Word 合并为单个 Windows 打印队列任务发送并实时更新逐项进度）
 - 💾 设置自动保存
 
 ## 安装（开发者模式）
@@ -54,6 +54,9 @@
 uPrint/
 ├── plugin.json      # uTools 插件清单
 ├── preload.js       # 预加载脚本（打印引擎：electron / SumatraPDF / 工具函数）
+├── core/
+│   ├── printer-discovery.cjs # 多网卡 mDNS / WS-Discovery / IPP 发现、端口校验与 PowerShell 枚举脚本
+│   └── batch-print.cjs       # 单任务静默批量打印与 WPS 批量导出脚本
 ├── index.html       # 界面
 ├── css/style.css    # 样式
 ├── js/app.js        # 界面逻辑、设置、打印调度、浏览器兜底

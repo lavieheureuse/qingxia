@@ -249,8 +249,32 @@
       });
     });
     // 打印机
-    $('printerSelect').addEventListener('change', e => { s.printerName = e.target.value; save(); });
+    $('printerSelect').addEventListener('change', e => {
+      s.printerName = e.target.value;
+      e.target.title = e.target.value || '系统默认打印机';
+      save();
+      updateSelectedPrinterStatus();
+    });
     $('btnRefreshPrinters').addEventListener('click', loadPrinters);
+    if ($('btnToggleManualIp')) {
+      $('btnToggleManualIp').addEventListener('click', () => {
+        const box = $('manualIpBox');
+        if (!box) return;
+        box.hidden = !box.hidden;
+        if (!box.hidden && $('manualPrinterIp')) $('manualPrinterIp').focus();
+      });
+    }
+    if ($('btnProbeIp')) {
+      $('btnProbeIp').addEventListener('click', probeManualPrinter);
+    }
+    if ($('manualPrinterIp')) {
+      $('manualPrinterIp').addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') {
+          e.preventDefault();
+          probeManualPrinter();
+        }
+      });
+    }
     if ($('btnSystemPrinters')) {
       $('btnSystemPrinters').addEventListener('click', () => {
         if (API && API.openSystemPrinters) API.openSystemPrinters();
@@ -330,82 +354,257 @@
     b.className = 'engine-badge' + (cls ? ' ' + cls : '');
   }
   let refreshingPrinters = false;
-  function renderDirectPrinters(items) {
+  let installedPrinters = [];
+  let discoveredPrinters = [];
+  let manualProbedPrinter = null;
+  let showInstalledDiscovered = false;
+  let probingManualIp = false;
+  let missingPrinterNotice = '';
+
+  function formatPrinterOptionLabel(p) {
+    const tags = [];
+    if (p.isDefault) tags.push('默认');
+    if (p.offline) tags.push(p.offlineReason && p.offlineReason.indexOf('当前网络未检测到') >= 0 ? '未连接' : '脱机');
+    return p.name + (tags.length ? '（' + tags.join(' · ') + '）' : '');
+  }
+
+  function formatPrinterProtocols(p) {
+    if (p.hasIpp && p.hasRaw) return 'IPP / RAW ' + (p.rawPort || 9100);
+    if (p.protocol === 'ipp' || p.hasIpp) return 'IPP';
+    return 'TCP ' + (p.rawPort || p.port || 9100);
+  }
+
+  function updateSelectedPrinterStatus() {
+    const warnEl = $('printerWarn');
+    const sel = $('printerSelect');
+    const selectedName = (state.settings && state.settings.printerName) || '';
+    if (sel) sel.title = selectedName || '系统默认打印机';
+    if (!warnEl) return;
+    if (missingPrinterNotice) {
+      warnEl.textContent = missingPrinterNotice;
+      warnEl.hidden = false;
+      return;
+    }
+    const target = selectedName
+      ? installedPrinters.find(p => p.name === selectedName)
+      : installedPrinters.find(p => p.isDefault);
+    if (target && target.offline) {
+      warnEl.textContent = target.offlineReason || '当前所选打印机处于脱机状态，请确认打印机已开机并联网。';
+      warnEl.hidden = false;
+    } else {
+      warnEl.textContent = '';
+      warnEl.hidden = true;
+    }
+  }
+
+  function setHintWithToggle(prefix, label) {
+    const hint = $('printerHint');
+    if (!hint) return;
+    hint.textContent = prefix;
+    if (!label) return;
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'link-btn';
+    btn.textContent = label;
+    btn.addEventListener('click', () => {
+      showInstalledDiscovered = !showInstalledDiscovered;
+      renderDirectPrinters();
+    });
+    hint.appendChild(document.createTextNode(' '));
+    hint.appendChild(btn);
+  }
+
+  function renderDirectPrinters() {
     const box = $('directPrintersBox');
+    const head = $('directPrintersHead');
     const listEl = $('directPrintersList');
     const hint = $('printerHint');
     if (!box || !listEl) return;
-    const pending = (items || []).filter(p => p && !p.alreadyInstalled);
-    if (!pending.length) {
+
+    const mergedMap = new Map();
+    for (const p of (discoveredPrinters || [])) {
+      if (p && p.ip) mergedMap.set(p.ip, p);
+    }
+    if (manualProbedPrinter && manualProbedPrinter.ip) {
+      mergedMap.set(manualProbedPrinter.ip, manualProbedPrinter);
+    }
+    const allItems = [...mergedMap.values()];
+    const pending = allItems.filter(p => !p.alreadyInstalled);
+    const installedMatches = allItems.filter(p => p.alreadyInstalled);
+
+    const visibleMap = new Map();
+    for (const p of pending) visibleMap.set(p.ip, p);
+    if (manualProbedPrinter && manualProbedPrinter.ip) visibleMap.set(manualProbedPrinter.ip, manualProbedPrinter);
+    if (showInstalledDiscovered) {
+      for (const p of installedMatches) visibleMap.set(p.ip, p);
+    }
+    const visible = [...visibleMap.values()];
+
+    listEl.innerHTML = '';
+    if (!visible.length) {
       box.hidden = true;
-      listEl.innerHTML = '';
-      if (hint) hint.textContent = 'Wi-Fi Direct 直连需先添加到系统打印机；点刷新会自动探测当前直连打印机。';
+    } else {
+      if (head) {
+        head.textContent = pending.length
+          ? '发现未添加的网络/直连打印机'
+          : '已探测到的网络/直连打印机';
+      }
+      visible.forEach((p) => {
+        const row = document.createElement('div');
+        row.className = 'direct-printer-item';
+
+        const info = document.createElement('div');
+        info.className = 'direct-printer-info';
+
+        const nameEl = document.createElement('div');
+        nameEl.className = 'direct-printer-name';
+        nameEl.title = p.name;
+        nameEl.textContent = p.name;
+        info.appendChild(nameEl);
+
+        const metaEl = document.createElement('div');
+        metaEl.className = 'direct-printer-meta';
+        metaEl.appendChild(document.createTextNode(p.ip + ' · ' + formatPrinterProtocols(p)));
+        if (p.alreadyInstalled) {
+          const tag = document.createElement('span');
+          tag.className = 'printer-tag';
+          tag.textContent = '已匹配';
+          metaEl.appendChild(tag);
+        }
+        info.appendChild(metaEl);
+
+        if (p.alreadyInstalled && p.matchedInstalledName) {
+          const matchEl = document.createElement('div');
+          matchEl.className = 'direct-printer-match';
+          matchEl.title = p.matchedInstalledName;
+          matchEl.textContent = '已匹配：' + p.matchedInstalledName;
+          info.appendChild(matchEl);
+        }
+
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = p.alreadyInstalled ? 'btn btn-xs' : 'btn primary btn-xs';
+        const idleLabel = p.alreadyInstalled ? '仍要添加' : '一键添加';
+        btn.textContent = idleLabel;
+        btn.addEventListener('click', async () => {
+          if (!API || !API.addDirectPrinter) return;
+          btn.disabled = true;
+          btn.textContent = '添加中…';
+          try {
+            const res = await API.addDirectPrinter(p);
+            if (res && res.ok) {
+              if (manualProbedPrinter && manualProbedPrinter.ip === p.ip) manualProbedPrinter = null;
+              state.settings.printerName = res.name || p.name;
+              save();
+              await loadPrinters();
+              toast('已添加并选中打印机：' + (res.name || p.name));
+            } else {
+              btn.disabled = false;
+              btn.textContent = idleLabel;
+              toast((res && res.message) || '添加失败，请点击「系统打印机」手动添加', true);
+            }
+          } catch (e) {
+            btn.disabled = false;
+            btn.textContent = idleLabel;
+            toast('添加失败，请点击「系统打印机」手动添加', true);
+          }
+        });
+
+        row.appendChild(info);
+        row.appendChild(btn);
+        listEl.appendChild(row);
+      });
+      box.hidden = false;
+    }
+
+    if (!hint) return;
+    if (pending.length > 0) {
+      hint.textContent = '检测到 ' + pending.length + ' 台未添加的网络/直连打印机，点击「一键添加」即可加入列表。';
+    } else if (installedMatches.length > 0) {
+      setHintWithToggle(
+        '已探测到 ' + installedMatches.length + ' 台网络/直连打印机（均已匹配系统列表）。',
+        showInstalledDiscovered ? '收起' : '查看/仍要添加'
+      );
+    } else {
+      hint.textContent = '未探测到新的局域网或直连打印机；Wi-Fi Direct 需先连接打印机热点，或点「按 IP 添加」。';
+    }
+  }
+
+  async function probeManualPrinter() {
+    if (!API || !API.probePrinterByIp || probingManualIp) return;
+    const input = $('manualPrinterIp');
+    const btn = $('btnProbeIp');
+    const raw = input ? input.value.trim() : '';
+    if (!raw) {
+      toast('请输入打印机 IP 地址', true);
+      if (input) input.focus();
       return;
     }
-    listEl.innerHTML = '';
-    pending.forEach((p) => {
-      const row = document.createElement('div');
-      row.className = 'direct-printer-item';
-      row.innerHTML =
-        '<div class="direct-printer-info">' +
-          '<div class="direct-printer-name" title="' + escapeHtml(p.name) + '">' + escapeHtml(p.name) + '</div>' +
-          '<div class="direct-printer-meta">' + escapeHtml(p.ip) + ' · ' + (p.protocol === 'ipp' ? 'IPP' : 'TCP') + '</div>' +
-        '</div>' +
-        '<button class="btn primary btn-xs">一键添加</button>';
-      const btn = row.querySelector('button');
-      btn.addEventListener('click', async () => {
-        if (!API || !API.addDirectPrinter) return;
-        btn.disabled = true;
-        btn.textContent = '添加中…';
-        try {
-          const res = await API.addDirectPrinter(p);
-          if (res && res.ok) {
-            state.settings.printerName = res.name || p.name;
-            save();
-            await loadPrinters();
-            toast('已添加并选中打印机：' + (res.name || p.name));
-          } else {
-            btn.disabled = false;
-            btn.textContent = '一键添加';
-            toast((res && res.message) || '添加失败，请点击「系统打印机」手动添加', true);
-          }
-        } catch (e) {
-          btn.disabled = false;
-          btn.textContent = '一键添加';
-          toast('添加失败，请点击「系统打印机」手动添加', true);
-        }
-      });
-      listEl.appendChild(row);
-    });
-    box.hidden = false;
-    if (hint) hint.textContent = '检测到未添加到系统的直连打印机，点击「一键添加」即可加入打印列表。';
+    probingManualIp = true;
+    if (btn) { btn.disabled = true; btn.textContent = '探测中…'; }
+    try {
+      const res = await API.probePrinterByIp(raw);
+      if (res && res.ok && res.printer) {
+        manualProbedPrinter = res.printer;
+        renderDirectPrinters();
+        toast('已探测到打印机：' + res.printer.name);
+      } else {
+        toast((res && res.message) || '未探测到可用的打印端口', true);
+      }
+    } catch (e) {
+      toast((e && e.message) || '探测失败，请检查 IP 是否正确', true);
+    } finally {
+      probingManualIp = false;
+      if (btn) { btn.disabled = false; btn.textContent = '探测'; }
+    }
   }
+
   async function loadPrinters() {
-    if (!API || !API.getPrinters || refreshingPrinters) return;
+    if ((!API || (!API.refreshPrinters && !API.getPrinters)) || refreshingPrinters) return;
     refreshingPrinters = true;
+    missingPrinterNotice = '';
     const sel = $('printerSelect');
     const refreshBtn = $('btnRefreshPrinters');
     const hint = $('printerHint');
-    if (refreshBtn) { refreshBtn.disabled = true; refreshBtn.textContent = '刷新中…'; }
-    if (hint) hint.textContent = '正在刷新系统列表并探测直连打印机…';
+    if (refreshBtn) { refreshBtn.disabled = true; refreshBtn.textContent = '探测中…'; }
+    if (hint) hint.textContent = '正在刷新系统列表并探测局域网/直连打印机…';
     try {
-      const [list, directList] = await Promise.all([
-        API.getPrinters(),
-        API.discoverDirectPrinters ? API.discoverDirectPrinters().catch(() => []) : Promise.resolve([])
-      ]);
+      let list = [];
+      let directList = [];
+      if (API.refreshPrinters) {
+        const res = await API.refreshPrinters();
+        list = (res && Array.isArray(res.printers)) ? res.printers : [];
+        directList = (res && Array.isArray(res.directPrinters)) ? res.directPrinters : [];
+      } else {
+        [list, directList] = await Promise.all([
+          API.getPrinters(),
+          API.discoverDirectPrinters ? API.discoverDirectPrinters().catch(() => []) : Promise.resolve([])
+        ]);
+      }
+      installedPrinters = list;
+      discoveredPrinters = directList;
       if (!list.length) {
         sel.innerHTML = '<option value="">系统默认打印机</option>';
       } else {
         sel.innerHTML = '<option value="">系统默认打印机</option>' +
-          list.map(p => '<option value="' + escapeHtml(p.name) + '">' + escapeHtml(p.name) + (p.isDefault ? '（默认）' : '') + '</option>').join('');
-        sel.value = state.settings.printerName || '';
+          list.map(p => '<option value="' + escapeHtml(p.name) + '">' + escapeHtml(formatPrinterOptionLabel(p)) + '</option>').join('');
       }
-      renderDirectPrinters(directList);
+      const savedName = state.settings.printerName || '';
+      if (savedName && !list.some(p => p.name === savedName)) {
+        missingPrinterNotice = '上次选择的打印机「' + savedName + '」不在系统列表中，已切换为系统默认打印机。';
+        state.settings.printerName = '';
+        save();
+        sel.value = '';
+      } else {
+        sel.value = savedName;
+      }
+      updateSelectedPrinterStatus();
+      renderDirectPrinters();
     } catch (e) {
       if (hint) hint.textContent = '刷新打印机列表失败，请重试。';
     } finally {
       refreshingPrinters = false;
-      if (refreshBtn) { refreshBtn.disabled = false; refreshBtn.textContent = '刷新打印机列表'; }
+      if (refreshBtn) { refreshBtn.disabled = false; refreshBtn.textContent = '刷新探测'; }
     }
   }
 
@@ -713,12 +912,32 @@
     const opt = collectSettings();
     const paths = printable.map(f => f.path);
     const idxOf = (p) => state.files.findIndex(f => f.path === p);
+    const tempRasterFiles = [];
 
     const setRow = (p, patch) => {
       const i = idxOf(p);
       if (i >= 0) Object.assign(state.files[i], patch);
       renderList();
     };
+
+    // 对 WebP/HEIC 等 GDI+ 不直接支持的图片先在渲染层转成临时 PNG，并入同一批量打印任务
+    if (API && API.needsCanvasRaster && API.saveTempPng) {
+      const rasterizedPaths = {};
+      for (const f of printable) {
+        if (f.kind !== 'image') continue;
+        try {
+          if (API.needsCanvasRaster(f.path)) {
+            const pngDataUrl = await rasterizeImageToPng(f.path);
+            const tmpPng = API.saveTempPng(pngDataUrl);
+            if (tmpPng) {
+              rasterizedPaths[f.path] = tmpPng;
+              tempRasterFiles.push(tmpPng);
+            }
+          }
+        } catch (e) {}
+      }
+      if (Object.keys(rasterizedPaths).length) opt.rasterizedPaths = rasterizedPaths;
+    }
 
     let summary;
     try {
@@ -731,13 +950,19 @@
           state.files[i].reason = ev.reason || '';
         }
         renderList();
-        const doneN = state.files.filter(f => (f.status === 'ok' || f.status === 'fail')).length;
-        const total = state.files.length;
+        const doneN = printable.filter(f => (f.status === 'ok' || f.status === 'fail')).length;
+        const total = printable.length;
         $('progressBar').firstElementChild.style.width = Math.round(doneN / total * 100) + '%';
         $('progressText').textContent = doneN + ' / ' + total;
       });
     } catch (e) {
       summary = { okCount: 0, failCount: paths.length, results: paths.map(p => ({ file: p, ok: false, reason: String(e) })) };
+    } finally {
+      if (API && API.removeTempFile) {
+        for (const tmpFile of tempRasterFiles) {
+          try { API.removeTempFile(tmpFile); } catch (e) {}
+        }
+      }
     }
 
     // 对 GDI+ 不直接支持的图片（如 WebP 改后缀、特殊编码 JPEG），先用 Chromium 解码成 PNG 再静默打印。

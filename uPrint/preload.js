@@ -19,10 +19,9 @@
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const net = require('net');
-const http = require('http');
-const dgram = require('dgram');
-const { execFile } = require('child_process');
+const printerDiscovery = require('./core/printer-discovery.cjs');
+const batchPrint = require('./core/batch-print.cjs');
+const { execFile, spawn } = require('child_process');
 const { pathToFileURL } = require('url');
 
 /* ----------------------------- electron 渲染层 ----------------------------- */
@@ -150,555 +149,117 @@ function runPs(scriptOrArgs, opts) {
   }));
 }
 
-/* --------------------------- 打印机枚举（Windows） --------------------------- */
-function getPrintersWin() {
-  const ps =
-    "try { $utf8 = New-Object System.Text.UTF8Encoding($false); [Console]::OutputEncoding = $utf8; $OutputEncoding = $utf8; " +
-    "$ps = Get-CimInstance Win32_Printer | Select-Object Name, Default, PortName; " +
-    "if (-not $ps) { '[]'; exit } " +
-    "$out = @(); foreach ($p in $ps) { $out += [PSCustomObject]@{ name = $p.Name; isDefault = [bool]$p.Default; portName = [string]$p.PortName } }; " +
-    "($out | ConvertTo-Json -Compress -Depth 3) } catch { '[]' }";
-  return runPs(ps, { timeout: 20000 }).then((r) => {
-    if (r.code !== 0 || !r.stdout.trim()) return [];
-    let txt = r.stdout.trim();
-    // 多打印机时是数组，单台时 ConvertTo-Json 返回单个对象，统一包成数组
-    try {
-      let data = JSON.parse(txt);
-      if (!Array.isArray(data)) data = [data];
-      return data
-        .filter(x => x && x.name)
-        .map(x => ({
-          name: String(x.name),
-          isDefault: !!x.isDefault,
-          displayName: String(x.name),
-          portName: String(x.portName || '')
-        }));
-    } catch (e) { return []; }
-  });
-}
-
-function isValidIpv4(ip) {
-  if (typeof ip !== 'string' || !/^\d{1,3}(\.\d{1,3}){3}$/.test(ip)) return false;
-  return ip.split('.').every(part => {
-    const n = Number(part);
-    return n >= 0 && n <= 255;
-  });
-}
-
-function extractIpv4List(text) {
-  const matches = String(text || '').match(/\b\d{1,3}(?:\.\d{1,3}){3}\b/g) || [];
-  return matches.filter(isValidIpv4);
-}
-
-function getInstalledPrinterHostIps(printers) {
-  const ips = new Set();
-  for (const p of (printers || [])) {
-    for (const ip of extractIpv4List(p.portName)) ips.add(ip);
-    for (const ip of extractIpv4List(p.name)) ips.add(ip);
-  }
-  const ps =
-    "try { $utf8 = New-Object System.Text.UTF8Encoding($false); [Console]::OutputEncoding = $utf8; $OutputEncoding = $utf8; " +
-    "$ports = Get-PrinterPort | Select-Object Name, PrinterHostAddress; " +
-    "if (-not $ports) { '[]'; exit } " +
-    "($ports | ConvertTo-Json -Compress -Depth 2) } catch { '[]' }";
-  return runPs(ps, { timeout: 10000 }).then((r) => {
-    try {
-      let data = JSON.parse((r.stdout || '').trim() || '[]');
-      if (!Array.isArray(data)) data = [data];
-      for (const item of data) {
-        if (!item) continue;
-        for (const ip of extractIpv4List(item.PrinterHostAddress)) ips.add(ip);
-        for (const ip of extractIpv4List(item.Name)) ips.add(ip);
-      }
-    } catch (e) {}
-    return ips;
-  }).catch(() => ips);
-}
-
-function collectGatewayCandidates() {
-  const ifaces = os.networkInterfaces();
-  const seen = new Set();
-  const candidates = [];
-  for (const entries of Object.values(ifaces)) {
-    for (const info of (entries || [])) {
-      if (!info || info.internal || info.family !== 'IPv4') continue;
-      if (!isValidIpv4(info.address)) continue;
-      if (info.address.startsWith('127.') || info.address.startsWith('169.254.')) continue;
-      const parts = info.address.split('.');
-      const gw = parts[0] + '.' + parts[1] + '.' + parts[2] + '.1';
-      if (gw !== info.address && !seen.has(gw)) {
-        seen.add(gw);
-        candidates.push(gw);
-      }
-    }
-  }
-  return candidates;
-}
-
-function probeTcpPort(ip, port, timeoutMs = 800) {
+function runPsStream(scriptOrArgs, opts, onLine) {
   return new Promise((resolve) => {
+    if (exiting) return resolve({ code: 1, stdout: '', stderr: '', err: new Error('插件正在退出') });
+    const args = ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass'];
+    if (Array.isArray(scriptOrArgs)) args.push.apply(args, scriptOrArgs);
+    else args.push('-Command', scriptOrArgs);
+    const timeout = (opts && opts.timeout) || 300000;
+    let stdout = '';
+    let stderr = '';
+    let pending = '';
     let settled = false;
-    const socket = net.createConnection({ host: ip, port });
-    const done = (ok) => {
+    let timer = null;
+    let child = null;
+
+    const finish = (code, err) => {
       if (settled) return;
       settled = true;
-      try { socket.destroy(); } catch (e) {}
-      resolve(ok);
-    };
-    socket.setTimeout(timeoutMs);
-    socket.once('connect', () => done(true));
-    socket.once('timeout', () => done(false));
-    socket.once('error', () => done(false));
-  });
-}
-
-function encodeIppAttr(tag, name, value) {
-  const nameBuf = Buffer.from(name || '', 'utf8');
-  const valBuf = Buffer.from(value || '', 'utf8');
-  const buf = Buffer.allocUnsafe(5 + nameBuf.length + valBuf.length);
-  buf[0] = tag;
-  buf.writeUInt16BE(nameBuf.length, 1);
-  nameBuf.copy(buf, 3);
-  buf.writeUInt16BE(valBuf.length, 3 + nameBuf.length);
-  valBuf.copy(buf, 5 + nameBuf.length);
-  return buf;
-}
-
-function buildIppGetAttributes(uri) {
-  const header = Buffer.from([0x01, 0x01, 0x00, 0x0b, 0x00, 0x00, 0x00, 0x01, 0x01]);
-  return Buffer.concat([
-    header,
-    encodeIppAttr(0x47, 'attributes-charset', 'utf-8'),
-    encodeIppAttr(0x48, 'attributes-natural-language', 'en'),
-    encodeIppAttr(0x45, 'printer-uri', uri),
-    encodeIppAttr(0x44, 'requested-attributes', 'printer-make-and-model'),
-    encodeIppAttr(0x44, '', 'printer-info'),
-    encodeIppAttr(0x44, '', 'printer-name'),
-    Buffer.from([0x03])
-  ]);
-}
-
-function parseIppAttributes(buf) {
-  const attrs = {};
-  if (!Buffer.isBuffer(buf) || buf.length < 9) return attrs;
-  let offset = 8;
-  let currentName = '';
-  while (offset < buf.length) {
-    const tag = buf[offset++];
-    if (tag === 0x03) break;
-    if (tag <= 0x0f) { currentName = ''; continue; }
-    if (offset + 2 > buf.length) break;
-    const nameLen = buf.readUInt16BE(offset);
-    offset += 2;
-    if (offset + nameLen > buf.length) break;
-    if (nameLen > 0) {
-      currentName = buf.toString('utf8', offset, offset + nameLen);
-      offset += nameLen;
-    }
-    if (offset + 2 > buf.length) break;
-    const valLen = buf.readUInt16BE(offset);
-    offset += 2;
-    if (offset + valLen > buf.length) break;
-    const valSlice = buf.subarray(offset, offset + valLen);
-    offset += valLen;
-    if (!currentName || attrs[currentName]) continue;
-    if (tag === 0x35 || tag === 0x36) {
-      if (valSlice.length >= 4) {
-        const langLen = valSlice.readUInt16BE(0);
-        if (2 + langLen + 2 <= valSlice.length) {
-          const textLen = valSlice.readUInt16BE(2 + langLen);
-          const textStart = 4 + langLen;
-          if (textStart + textLen <= valSlice.length) {
-            attrs[currentName] = valSlice.toString('utf8', textStart, textStart + textLen).trim();
-          }
+      if (timer) clearTimeout(timer);
+      if (pending) {
+        const line = pending.trim();
+        pending = '';
+        if (line && typeof onLine === 'function') {
+          try { onLine(line); } catch (e) {}
         }
       }
-    } else if ([0x41, 0x42, 0x44, 0x45, 0x47, 0x48, 0x49].includes(tag)) {
-      const txt = valSlice.toString('utf8').trim();
-      if (txt) attrs[currentName] = txt;
-    }
-  }
-  return attrs;
-}
-
-function postIppRequest(ip, port, resourcePath, body, timeoutMs = 1500) {
-  return new Promise((resolve) => {
-    let settled = false;
-    const done = (val) => {
-      if (settled) return;
-      settled = true;
-      resolve(val);
+      resolve({ code, stdout, stderr, err: err || null });
     };
-    const req = http.request({
-      host: ip,
-      port,
-      path: resourcePath,
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/ipp',
-        'Content-Length': body.length
-      }
-    }, (res) => {
-      const chunks = [];
-      let total = 0;
-      res.on('data', (chunk) => {
-        total += chunk.length;
-        if (total > 256 * 1024) { res.destroy(); done(null); return; }
-        chunks.push(chunk);
-      });
-      res.on('end', () => {
-        if (res.statusCode !== 200) return done(null);
-        const raw = Buffer.concat(chunks);
-        if (raw.length < 8) return done(null);
-        done(parseIppAttributes(raw));
-      });
-      res.on('error', () => done(null));
-    });
-    req.setTimeout(timeoutMs, () => {
-      req.destroy();
-      done(null);
-    });
-    req.on('error', () => done(null));
-    req.end(body);
-  });
-}
 
-async function queryIppPrinter(ip, port = 631, preferredPath = '/ipp/print') {
-  const rawPaths = [preferredPath, '/ipp/print', '/'];
-  const paths = [];
-  for (const p of rawPaths) {
-    const clean = p && p.startsWith('/') ? p : '/' + (p || '');
-    if (!paths.includes(clean)) paths.push(clean);
-  }
-  for (const resourcePath of paths) {
-    const ippUri = `ipp://${ip}:${port}${resourcePath}`;
-    const attrs = await postIppRequest(ip, port, resourcePath, buildIppGetAttributes(ippUri));
-    if (!attrs) continue;
-    const model = attrs['printer-make-and-model'] || attrs['printer-info'] || attrs['printer-name'] || '';
-    return {
-      ok: true,
-      name: model ? String(model).trim() : '',
-      ippUrl: `http://${ip}:${port}${resourcePath}`
-    };
-  }
-  return { ok: false, name: '', ippUrl: '' };
-}
-
-function readDnsName(buf, startOffset) {
-  const labels = [];
-  let offset = startOffset;
-  let nextOffset = startOffset;
-  let jumped = false;
-  let jumps = 0;
-  while (offset < buf.length && jumps < 16) {
-    const len = buf[offset];
-    if (len === 0) {
-      if (!jumped) nextOffset = offset + 1;
-      break;
-    }
-    if ((len & 0xc0) === 0xc0) {
-      if (offset + 1 >= buf.length) return null;
-      const ptr = ((len & 0x3f) << 8) | buf[offset + 1];
-      if (!jumped) nextOffset = offset + 2;
-      offset = ptr;
-      jumped = true;
-      jumps++;
-      continue;
-    }
-    offset++;
-    if (offset + len > buf.length) return null;
-    labels.push(buf.toString('utf8', offset, offset + len));
-    offset += len;
-    if (!jumped) nextOffset = offset;
-  }
-  return { name: labels.join('.'), nextOffset };
-}
-
-function parseDnsTxt(buf, start, len) {
-  const out = {};
-  let offset = start;
-  const end = Math.min(buf.length, start + len);
-  while (offset < end) {
-    const itemLen = buf[offset++];
-    if (!itemLen || offset + itemLen > end) break;
-    const entry = buf.toString('utf8', offset, offset + itemLen);
-    offset += itemLen;
-    const eq = entry.indexOf('=');
-    if (eq > 0) out[entry.slice(0, eq).toLowerCase()] = entry.slice(eq + 1).trim();
-  }
-  return out;
-}
-
-function discoverMdnsIpp(timeoutMs = 900) {
-  return new Promise((resolve) => {
-    const results = new Map();
-    let socket;
-    let timer;
-    const finish = () => {
-      clearTimeout(timer);
-      try { socket && socket.close(); } catch (e) {}
-      const list = [];
-      for (const svc of results.values()) {
-        if (!svc.ip) continue;
-        const rp = svc.txt.rp ? (svc.txt.rp.startsWith('/') ? svc.txt.rp : '/' + svc.txt.rp) : '/ipp/print';
-        const displayName = svc.txt.ty || svc.txt.product || svc.instanceName || '';
-        list.push({
-          ip: svc.ip,
-          port: svc.port || 631,
-          rp,
-          name: displayName.replace(/\._ipp\._tcp\.local$/i, '').trim()
-        });
-      }
-      resolve(list);
-    };
     try {
-      socket = dgram.createSocket({ type: 'udp4', reuseAddr: true });
+      child = spawn('powershell.exe', args, { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
+      trackProcess(child);
     } catch (e) {
-      return resolve([]);
+      return finish(1, e);
     }
-    const hostIps = new Map();
-    const services = new Map();
-    const ensureSvc = (key) => {
-      if (!services.has(key)) services.set(key, { instanceName: key.replace(/\._ipp\._tcp\.local$/i, ''), port: 631, target: '', txt: {}, ip: '' });
-      return services.get(key);
-    };
-    socket.on('error', finish);
-    socket.on('message', (msg, rinfo) => {
-      try {
-        if (!Buffer.isBuffer(msg) || msg.length < 12) return;
-        const qdCount = msg.readUInt16BE(4);
-        const anCount = msg.readUInt16BE(6);
-        const nsCount = msg.readUInt16BE(8);
-        const arCount = msg.readUInt16BE(10);
-        let offset = 12;
-        for (let i = 0; i < qdCount; i++) {
-          const qn = readDnsName(msg, offset);
-          if (!qn || qn.nextOffset + 4 > msg.length) return;
-          offset = qn.nextOffset + 4;
-        }
-        const totalRr = anCount + nsCount + arCount;
-        for (let i = 0; i < totalRr; i++) {
-          const rrName = readDnsName(msg, offset);
-          if (!rrName || rrName.nextOffset + 10 > msg.length) break;
-          offset = rrName.nextOffset;
-          const type = msg.readUInt16BE(offset);
-          const rdLen = msg.readUInt16BE(offset + 8);
-          offset += 10;
-          if (offset + rdLen > msg.length) break;
-          const nameLower = rrName.name.toLowerCase();
-          if (type === 12 && nameLower === '_ipp._tcp.local') {
-            const ptr = readDnsName(msg, offset);
-            if (ptr && ptr.name) {
-              const svc = ensureSvc(ptr.name.toLowerCase());
-              svc.instanceName = ptr.name.replace(/\._ipp\._tcp\.local$/i, '');
-              if (!svc.ip && isValidIpv4(rinfo.address)) svc.ip = rinfo.address;
-            }
-          } else if (type === 33 && nameLower.endsWith('._ipp._tcp.local')) {
-            if (rdLen >= 7) {
-              const svc = ensureSvc(nameLower);
-              svc.port = msg.readUInt16BE(offset + 4) || 631;
-              const target = readDnsName(msg, offset + 6);
-              if (target && target.name) svc.target = target.name.toLowerCase();
-              if (!svc.ip && isValidIpv4(rinfo.address)) svc.ip = rinfo.address;
-            }
-          } else if (type === 16 && nameLower.endsWith('._ipp._tcp.local')) {
-            const svc = ensureSvc(nameLower);
-            Object.assign(svc.txt, parseDnsTxt(msg, offset, rdLen));
-            if (!svc.ip && isValidIpv4(rinfo.address)) svc.ip = rinfo.address;
-          } else if (type === 1 && rdLen === 4) {
-            const ip = `${msg[offset]}.${msg[offset + 1]}.${msg[offset + 2]}.${msg[offset + 3]}`;
-            if (isValidIpv4(ip)) hostIps.set(nameLower, ip);
+
+    timer = setTimeout(() => {
+      try { child.kill(); } catch (e) {}
+      finish(1, new Error('timeout'));
+    }, timeout);
+
+    if (child.stdout) {
+      child.stdout.setEncoding('utf8');
+      child.stdout.on('data', (chunk) => {
+        if (stdout.length < 2 * 1024 * 1024) stdout += chunk;
+        pending += chunk;
+        const parts = pending.split(/\r?\n/);
+        pending = parts.pop() || '';
+        for (const raw of parts) {
+          const line = raw.trim();
+          if (line && typeof onLine === 'function') {
+            try { onLine(line); } catch (e) {}
           }
-          offset += rdLen;
         }
-        for (const [k, svc] of services.entries()) {
-          if (svc.target && hostIps.has(svc.target)) svc.ip = hostIps.get(svc.target);
-          if (svc.ip) results.set(svc.ip + ':' + svc.port, svc);
-        }
-      } catch (e) {}
-    });
-    const query = Buffer.from([
-      0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-      0x04, 0x5f, 0x69, 0x70, 0x70,
-      0x04, 0x5f, 0x74, 0x63, 0x70,
-      0x05, 0x6c, 0x6f, 0x63, 0x61, 0x6c,
-      0x00,
-      0x00, 0x0c, 0x00, 0x01
-    ]);
-    socket.bind(0, () => {
-      try { socket.send(query, 0, query.length, 5353, '224.0.0.251'); }
-      catch (e) { finish(); }
-    });
-    timer = setTimeout(finish, timeoutMs);
+      });
+    }
+    if (child.stderr) {
+      child.stderr.setEncoding('utf8');
+      child.stderr.on('data', (chunk) => {
+        if (stderr.length < 512 * 1024) stderr += chunk;
+      });
+    }
+    child.once('error', (err) => finish(1, err));
+    child.once('close', (code) => finish(typeof code === 'number' ? code : 1, null));
   });
 }
 
-function matchesInstalledPrinterName(discoveredName, installedNames) {
-  const clean = String(discoveredName || '').trim().toLowerCase();
-  if (!clean) return false;
-  if (clean.length >= 5 && (installedNames || []).some(existing => existing.includes(clean) || clean.includes(existing))) {
-    return true;
-  }
-  const tokens = clean.split(/[^a-z0-9]+/).filter(t => t.length >= 2 && !/^\d+$/.test(t));
-  const digits = clean.split(/\D+/).filter(d => d.length >= 2).map(Number);
-  if (!tokens.length || !digits.length) return false;
-  for (const existing of (installedNames || [])) {
-    let tokenHits = 0;
-    for (const t of tokens) {
-      if (existing.includes(t)) tokenHits++;
-    }
-    if (tokenHits < Math.min(2, tokens.length)) continue;
-    const rangeRe = /(\d{2,4})\s*-\s*(\d{2,4})/g;
-    let m;
-    while ((m = rangeRe.exec(existing))) {
-      const lo = Number(m[1]), hi = Number(m[2]);
-      if (digits.some(num => num >= lo && num <= hi)) return true;
-    }
-  }
-  return false;
+/* --------------------------- 打印机枚举与发现（Windows） --------------------------- */
+let cachedPrinterSnapshot = null;
+let cachedPrinterSnapshotAt = 0;
+
+function invalidatePrinterSnapshot() {
+  cachedPrinterSnapshot = null;
+  cachedPrinterSnapshotAt = 0;
 }
 
-async function discoverDirectPrintersWin() {
-  const gateways = collectGatewayCandidates();
-  const [installedPrinters, mdnsItems, probeHits] = await Promise.all([
-    getPrintersWin().catch(() => []),
-    discoverMdnsIpp(900).catch(() => []),
-    Promise.all(gateways.map(async (ip) => {
-      const [hasIpp, hasRaw] = await Promise.all([probeTcpPort(ip, 631, 750), probeTcpPort(ip, 9100, 750)]);
-      return (hasIpp || hasRaw) ? { ip, hasIpp, hasRaw } : null;
-    }))
+function getPrintersSnapshotWin(forceFresh = true) {
+  if (!forceFresh && cachedPrinterSnapshot && (Date.now() - cachedPrinterSnapshotAt) < 5000) {
+    return Promise.resolve(cachedPrinterSnapshot);
+  }
+  return runPs(printerDiscovery.PS_PRINTER_SNAPSHOT_SCRIPT, { timeout: 20000 }).then((r) => {
+    const snap = printerDiscovery.parseWindowsPrintersOutput(r.stdout);
+    if (r.code === 0) {
+      cachedPrinterSnapshot = snap;
+      cachedPrinterSnapshotAt = Date.now();
+    }
+    return snap;
+  });
+}
+
+function getPrintersWin() {
+  return getPrintersSnapshotWin(true).then((snap) => snap.printers);
+}
+
+function discoverDirectPrintersWin(snapshot) {
+  const snapshotPromise = snapshot ? Promise.resolve(snapshot) : getPrintersSnapshotWin(false);
+  return printerDiscovery.discoverNetworkPrinters({ snapshotPromise });
+}
+
+async function refreshPrintersWin() {
+  const snapshotPromise = getPrintersSnapshotWin(true);
+  const [snapshot, directPrinters] = await Promise.all([
+    snapshotPromise,
+    printerDiscovery.discoverNetworkPrinters({ snapshotPromise }).catch(() => [])
   ]);
-  const installedIps = await getInstalledPrinterHostIps(installedPrinters);
-  const installedNamesLower = installedPrinters.map(p => p.name.toLowerCase());
-  const byIp = new Map();
-
-  for (const hit of probeHits) {
-    if (!hit) continue;
-    byIp.set(hit.ip, { ip: hit.ip, port: hit.hasIpp ? 631 : 9100, hasIpp: hit.hasIpp, hasRaw: hit.hasRaw, rp: '/ipp/print', name: '' });
-  }
-  for (const item of mdnsItems) {
-    if (!item || !isValidIpv4(item.ip)) continue;
-    const prev = byIp.get(item.ip);
-    if (prev) {
-      prev.hasIpp = true;
-      prev.port = item.port || prev.port || 631;
-      prev.rp = item.rp || prev.rp;
-      if (item.name) prev.name = item.name;
-    } else {
-      byIp.set(item.ip, { ip: item.ip, port: item.port || 631, hasIpp: true, hasRaw: false, rp: item.rp || '/ipp/print', name: item.name || '' });
-    }
-  }
-
-  const found = await Promise.all([...byIp.values()].map(async (entry) => {
-    let protocol = entry.hasIpp ? 'ipp' : 'tcp';
-    let name = entry.name || '';
-    let ippUrl = '';
-    if (entry.hasIpp) {
-      const ippInfo = await queryIppPrinter(entry.ip, entry.port || 631, entry.rp || '/ipp/print');
-      if (ippInfo.ok) {
-        ippUrl = ippInfo.ippUrl;
-        if (ippInfo.name) name = ippInfo.name;
-      } else if (!entry.hasRaw) {
-        ippUrl = `http://${entry.ip}:${entry.port || 631}${entry.rp || '/ipp/print'}`;
-      } else {
-        protocol = 'tcp';
-      }
-    }
-    const cleanName = String(name || '').replace(/[\r\n\t"]/g, ' ').trim();
-    const displayName = cleanName || `直连打印机 (${entry.ip})`;
-    const alreadyInstalled = installedIps.has(entry.ip) || matchesInstalledPrinterName(cleanName, installedNamesLower);
-    return {
-      ip: entry.ip,
-      port: protocol === 'ipp' ? (entry.port || 631) : 9100,
-      protocol,
-      name: displayName,
-      ippUrl,
-      alreadyInstalled
-    };
-  }));
-
-  found.sort((a, b) => Number(a.alreadyInstalled) - Number(b.alreadyInstalled) || (a.protocol === 'ipp' ? -1 : 1) - (b.protocol === 'ipp' ? -1 : 1));
-  return found;
+  const printers = printerDiscovery.annotatePrinterAvailability(snapshot.printers, directPrinters, snapshot);
+  return { printers, directPrinters };
 }
 
-const PS_ADD_PRINTER_SCRIPT = [
-  'param(',
-  '  [Parameter(Mandatory=$true)][string]$Ip,',
-  '  [int]$Port = 631,',
-  '  [string]$Protocol = "ipp",',
-  '  [string]$PrinterName = "",',
-  '  [string]$IppUrl = "",',
-  '  [Parameter(Mandatory=$true)][string]$ResultPath',
-  ')',
-  '$utf8 = New-Object System.Text.UTF8Encoding($false)',
-  '[Console]::OutputEncoding = $utf8',
-  '$OutputEncoding = $utf8',
-  '$ErrorActionPreference = "Stop"',
-  'function Write-Result([bool]$ok, [string]$name, [string]$message) {',
-  '  $obj = [PSCustomObject]@{ ok = $ok; name = $name; message = $message }',
-  '  [IO.File]::WriteAllText($ResultPath, ($obj | ConvertTo-Json -Compress), $utf8)',
-  '}',
-  'function Find-VendorDriver([string]$targetName) {',
-  '  $drivers = Get-PrinterDriver | Where-Object { $_.Name -notmatch "IPP Class Driver|Virtual|Print To PDF|Universal Print|XPS|Fax|OneNote" }',
-  '  if (-not $drivers) { return $null }',
-  '  $tokens = @($targetName -split "[^A-Za-z0-9]+" | Where-Object { $_.Length -ge 2 })',
-  '  $digits = @($targetName -split "\\D+" | Where-Object { $_.Length -ge 2 })',
-  '  $best = $null; $bestScore = 0',
-  '  foreach ($drv in $drivers) {',
-  '    $score = 0',
-  '    foreach ($t in $tokens) { if ($drv.Name -imatch [regex]::Escape($t)) { $score += if ($t -match "^\\d+$") { 4 } else { 2 } } }',
-  '    foreach ($d in $digits) {',
-  '      $num = [int]$d',
-  '      foreach ($m in [regex]::Matches($drv.Name, "(\\d{2,4})\\s*-\\s*(\\d{2,4})")) {',
-  '        $lo = [int]$m.Groups[1].Value; $hi = [int]$m.Groups[2].Value',
-  '        if ($num -ge $lo -and $num -le $hi) { $score += 5 }',
-  '      }',
-  '    }',
-  '    if ($score -gt $bestScore) { $bestScore = $score; $best = $drv.Name }',
-  '  }',
-  '  if ($bestScore -ge 4) { return $best }',
-  '  return $null',
-  '}',
-  'try {',
-  '  $before = @(Get-Printer | ForEach-Object { $_.Name })',
-  '  $lastErr = ""',
-  '  if ($Protocol -eq "ipp" -and $IppUrl -ne "") {',
-  '    $urls = @($IppUrl)',
-  '    if ($IppUrl -match "/ipp/print$") { $urls += ("http://" + $Ip + ":" + $Port + "/") }',
-  '    foreach ($u in $urls) {',
-  '      try {',
-  '        Add-Printer -IppURL $u -ErrorAction Stop',
-  '        $after = @(Get-Printer)',
-  '        $added = $after | Where-Object { $before -notcontains $_.Name } | Select-Object -First 1',
-  '        if (-not $added) { $added = $after | Where-Object { $_.PortName -like ("*" + $Ip + "*") } | Select-Object -First 1 }',
-  '        $finalName = if ($added) { $added.Name } else { $PrinterName }',
-  '        Write-Result $true $finalName "OK"',
-  '        exit 0',
-  '      } catch { $lastErr = $_.Exception.Message }',
-  '    }',
-  '  }',
-  '  $driverName = Find-VendorDriver $PrinterName',
-  '  if (-not $driverName) {',
-  '    $hint = if ($lastErr) { "Windows IPP 添加失败：" + $lastErr + "。" } else { "" }',
-  '    Write-Result $false "" ($hint + "未找到匹配的本地厂商驱动，请点击「系统打印机」在 Windows 设置中添加。")',
-  '    exit 1',
-  '  }',
-  '  $portName = "IP_" + $Ip',
-  '  if (-not (Get-PrinterPort -Name $portName -ErrorAction SilentlyContinue)) {',
-  '    Add-PrinterPort -Name $portName -PrinterHostAddress $Ip -PortNumber $Port -ErrorAction Stop',
-  '  }',
-  '  $baseName = if ($PrinterName) { $PrinterName } else { "直连打印机 (" + $Ip + ")" }',
-  '  $finalName = $baseName',
-  '  $idx = 2',
-  '  while ($before -contains $finalName) { $finalName = $baseName + " (" + $idx + ")"; $idx++ }',
-  '  Add-Printer -Name $finalName -DriverName $driverName -PortName $portName -ErrorAction Stop',
-  '  Write-Result $true $finalName "OK"',
-  '  exit 0',
-  '} catch {',
-  '  Write-Result $false "" $_.Exception.Message',
-  '  exit 1',
-  '}'
-].join('\r\n');
+function probePrinterByIpWin(rawInput) {
+  return printerDiscovery.probePrinterByIp(rawInput, { snapshotPromise: getPrintersSnapshotWin(false) });
+}
 
 let _psAddPrinterScriptPath = null;
 function psAddPrinterScriptPath() {
@@ -706,36 +267,15 @@ function psAddPrinterScriptPath() {
   const dir = path.join(os.tmpdir(), 'uprint-engine');
   try { fs.mkdirSync(dir, { recursive: true }); } catch (e) {}
   const p = path.join(dir, 'add-direct-printer.ps1');
-  fs.writeFileSync(p, '\ufeff' + PS_ADD_PRINTER_SCRIPT, 'utf8');
+  fs.writeFileSync(p, '\ufeff' + printerDiscovery.PS_ADD_PRINTER_SCRIPT, 'utf8');
   _psAddPrinterScriptPath = p;
   return p;
-}
-
-function validateDirectPrinterInput(target) {
-  if (!target || typeof target !== 'object') throw new Error('打印机参数无效');
-  const ip = String(target.ip || '').trim();
-  if (!isValidIpv4(ip)) throw new Error('打印机 IP 地址无效');
-  const port = parseInt(target.port, 10) || 631;
-  if (port < 1 || port > 65535) throw new Error('打印机端口无效');
-  const protocol = target.protocol === 'tcp' ? 'tcp' : 'ipp';
-  const name = String(target.name || '').replace(/[\r\n\t"'`$]/g, ' ').trim().slice(0, 80);
-  let ippUrl = '';
-  if (protocol === 'ipp' && target.ippUrl) {
-    try {
-      const parsed = new URL(String(target.ippUrl));
-      if (parsed.protocol === 'http:' && parsed.hostname === ip && (parsed.port ? Number(parsed.port) === port : port === 80)) {
-        const cleanPath = parsed.pathname && /^\/[A-Za-z0-9._\-\/]*$/.test(parsed.pathname) ? parsed.pathname : '/ipp/print';
-        ippUrl = `http://${ip}:${port}${cleanPath}`;
-      }
-    } catch (e) {}
-  }
-  return { ip, port, protocol, name, ippUrl };
 }
 
 async function addDirectPrinterWin(target) {
   let clean;
   try {
-    clean = validateDirectPrinterInput(target);
+    clean = printerDiscovery.validateDirectPrinterInput(target);
   } catch (e) {
     return { ok: false, message: e.message };
   }
@@ -748,9 +288,9 @@ async function addDirectPrinterWin(target) {
     "$isAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)",
     "$script = " + psQuote(scriptPath),
     "$result = " + psQuote(resultPath),
-    "$argList = @('-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', $script, '-Ip', " + psQuote(clean.ip) + ", '-Port', '" + clean.port + "', '-Protocol', " + psQuote(clean.protocol) + ", '-PrinterName', " + psQuote(clean.name) + ", '-IppUrl', " + psQuote(clean.ippUrl) + ", '-ResultPath', $result)",
+    "$argList = @('-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', $script, '-Ip', " + psQuote(clean.ip) + ", '-Port', '" + clean.port + "', '-RawPort', '" + clean.rawPort + "', '-Protocol', " + psQuote(clean.protocol) + ", '-PrinterName', " + psQuote(clean.name) + ", '-IppUrl', " + psQuote(clean.ippUrl) + ", '-ResultPath', $result)",
     "if ($isAdmin) {",
-    "  & $script -Ip " + psQuote(clean.ip) + " -Port " + clean.port + " -Protocol " + psQuote(clean.protocol) + " -PrinterName " + psQuote(clean.name) + " -IppUrl " + psQuote(clean.ippUrl) + " -ResultPath $result",
+    "  & $script -Ip " + psQuote(clean.ip) + " -Port " + clean.port + " -RawPort " + clean.rawPort + " -Protocol " + psQuote(clean.protocol) + " -PrinterName " + psQuote(clean.name) + " -IppUrl " + psQuote(clean.ippUrl) + " -ResultPath $result",
     "} else {",
     "  try {",
     "    $p = Start-Process -FilePath 'powershell.exe' -Verb RunAs -WindowStyle Hidden -Wait -PassThru -ArgumentList $argList",
@@ -761,11 +301,14 @@ async function addDirectPrinterWin(target) {
     "}"
   ].join('; ');
 
+  const setBusy = (v) => { try { if (typeof utools !== 'undefined' && typeof utools.setPluginBusy === 'function') utools.setPluginBusy(Boolean(v)); } catch (e) {} };
+  setBusy(true);
   try {
     const r = await runPs(psWrapper, { timeout: 60000 });
     const out = (r.stdout || '').trim();
     if (fs.existsSync(resultPath)) {
       const parsed = JSON.parse(fs.readFileSync(resultPath, 'utf8').replace(/^\uFEFF/, ''));
+      if (parsed.ok) invalidatePrinterSnapshot();
       return { ok: !!parsed.ok, name: parsed.name || '', message: parsed.message || '' };
     }
     if (out.indexOf('CANCELED') >= 0 || /1223|cancel|取消/i.test(r.stderr || '')) {
@@ -775,6 +318,7 @@ async function addDirectPrinterWin(target) {
   } catch (e) {
     return { ok: false, message: String(e && e.message || '添加打印机失败') };
   } finally {
+    setBusy(false);
     try { if (fs.existsSync(resultPath)) fs.unlinkSync(resultPath); } catch (e) {}
   }
 }
@@ -803,6 +347,7 @@ const PS_IMAGE_SCRIPT = [
   '  [double]$PageWidthMm = 210,',
   '  [double]$PageHeightMm = 297,',
   '  [double]$ScalePct = 100,',
+  '  [string]$ColorMode = "color",',
   '  [string]$DocTitle = ""',
   ')',
   '$utf8 = New-Object System.Text.UTF8Encoding($false)',
@@ -830,6 +375,7 @@ const PS_IMAGE_SCRIPT = [
   '    }',
   '  } catch {}',
   '  $doc = New-Object System.Drawing.Printing.PrintDocument',
+  '  $doc.PrintController = New-Object System.Drawing.Printing.StandardPrintController',
   '  $doc.DocumentName = if ($DocTitle -ne "") { $DocTitle } else { [System.IO.Path]::GetFileName($ImagePath) }',
   '  if ($PrinterName -ne "") { $doc.PrinterSettings.PrinterName = $PrinterName }',
   '  if (-not $doc.PrinterSettings.IsValid) { Write-Output ("ERROR: invalid-printer:" + $doc.PrinterSettings.PrinterName); exit 3 }',
@@ -846,8 +392,9 @@ const PS_IMAGE_SCRIPT = [
   '  $doc.DefaultPageSettings.PaperSize = $script:matchedPaper',
   '  $doc.DefaultPageSettings.Landscape = ($Orientation -eq "landscape")',
   '  # 部分主机驱动（如 HP Laser MFP 131）只认逐页设置，这里每页再强制一次纸张和方向',
-  '  $doc.add_QueryPageSettings({ param($sender, $qe) $qe.PageSettings.PaperSize = $script:matchedPaper; $qe.PageSettings.Landscape = ($Orientation -eq "landscape") })',
+  '  $doc.add_QueryPageSettings({ param($sender, $qe) $qe.PageSettings.PaperSize = $script:matchedPaper; $qe.PageSettings.Landscape = ($Orientation -eq "landscape"); try { $qe.PageSettings.Color = ($ColorMode -ne "mono") } catch {} })',
   '  $doc.DefaultPageSettings.Margins = New-Object System.Drawing.Printing.Margins([int]($MarginLeft * 3.937), [int]($MarginRight * 3.937), [int]($MarginTop * 3.937), [int]($MarginBottom * 3.937))',
+  '  try { $doc.DefaultPageSettings.Color = ($ColorMode -ne "mono") } catch {}',
   '  $script:count = 0',
   '  $script:total = [Math]::Max(1, $Copies)',
   '  $handler = {',
@@ -928,6 +475,7 @@ function printImageWin(filePath, opt, skipMagicCheck = false) {
     '-PageWidthMm', String(pw),
     '-PageHeightMm', String(ph),
     '-ScalePct', String(Math.max(10, Math.min(300, Number(opt.scaleFactor) || 100))),
+    '-ColorMode', opt.color === false ? 'mono' : 'color',
     '-DocTitle', String((opt && opt.docTitle) || '')
   ];
   return runPs(args, { timeout: 120000 }).then((r) => {
@@ -983,6 +531,7 @@ const PS_PDF_SCRIPT = [
   '  [double]$PageHeightMm = 297,',
   '  [double]$ScalePct = 100,',
   '  [string]$PageRanges = "",',
+  '  [string]$ColorMode = "color",',
   '  [switch]$Preview,',
   '  [int]$PreviewPage = 0,',
   '  [switch]$TrimWhite',
@@ -1050,12 +599,15 @@ const PS_PDF_SCRIPT = [
   'try {',
   '  if (-not (Test-Path -LiteralPath $PdfPath)) { Write-Output "ERROR: pdf-not-found"; exit 2 }',
   '  $doc = New-Object System.Drawing.Printing.PrintDocument',
+  '  $doc.PrintController = New-Object System.Drawing.Printing.StandardPrintController',
   '  if ($PrinterName -ne "") { $doc.PrinterSettings.PrinterName = $PrinterName }',
   '  if (-not $doc.PrinterSettings.IsValid) { Write-Output ("ERROR: invalid-printer:" + $doc.PrinterSettings.PrinterName); exit 3 }',
   '  $wMm = [Math]::Min($PageWidthMm, $PageHeightMm); $hMm = [Math]::Max($PageWidthMm, $PageHeightMm)',
   '  foreach ($psize in $doc.PrinterSettings.PaperSizes) { $pw = [Math]::Round($psize.Width / 100.0 * 25.4, 0); $ph = [Math]::Round($psize.Height / 100.0 * 25.4, 0); if ([Math]::Abs($pw - $wMm) -le 3 -and [Math]::Abs($ph - $hMm) -le 3) { $doc.DefaultPageSettings.PaperSize = $psize; break } }',
   '  $doc.DefaultPageSettings.Landscape = ($Orientation -eq "landscape")',
   '  $doc.DefaultPageSettings.Margins = New-Object System.Drawing.Printing.Margins([int]($MarginLeft * 3.937), [int]($MarginRight * 3.937), [int]($MarginTop * 3.937), [int]($MarginBottom * 3.937))',
+  '  try { $doc.DefaultPageSettings.Color = ($ColorMode -ne "mono") } catch {}',
+  '  $doc.add_QueryPageSettings({ param($sender, $qe) $qe.PageSettings.Landscape = ($Orientation -eq "landscape"); try { $qe.PageSettings.Color = ($ColorMode -ne "mono") } catch {} })',
   '  $file = Await-Operation ([Windows.Storage.StorageFile, Windows.Storage, ContentType=WindowsRuntime]::GetFileFromPathAsync($PdfPath)) ([Windows.Storage.StorageFile, Windows.Storage, ContentType=WindowsRuntime])',
   '  $pdf = Await-Operation ([Windows.Data.Pdf.PdfDocument, Windows.Data.Pdf, ContentType=WindowsRuntime]::LoadFromFileAsync($file)) ([Windows.Data.Pdf.PdfDocument, Windows.Data.Pdf, ContentType=WindowsRuntime])',
   '  if ($Preview) {',
@@ -1106,6 +658,7 @@ function printPdfWin(filePath, opt) {
     '-MarginLeft', String(Number(m.left) || 0), '-MarginRight', String(Number(m.right) || 0),
     '-PageWidthMm', String(pw), '-PageHeightMm', String(ph),
     '-ScalePct', String(Math.max(10, Math.min(300, Number(opt.scaleFactor) || 100))),
+    '-ColorMode', opt.color === false ? 'mono' : 'color',
     '-PageRanges', opt.pageRanges || ''
   ];
   if (opt.trimWhite) args.push('-TrimWhite');
@@ -1348,52 +901,219 @@ function detectEnv() {
 }
 
 /* ------------------------------- 批量打印 ------------------------------- */
+let _psBatchPrintScriptPath = null;
+let _psDocxBatchExportScriptPath = null;
+function psBatchPrintScriptPath() {
+  if (_psBatchPrintScriptPath && fs.existsSync(_psBatchPrintScriptPath)) return _psBatchPrintScriptPath;
+  const dir = path.join(os.tmpdir(), 'uprint-engine');
+  try { fs.mkdirSync(dir, { recursive: true }); } catch (e) {}
+  const p = path.join(dir, 'batch-print.ps1');
+  fs.writeFileSync(p, '\ufeff' + batchPrint.PS_BATCH_PRINT_SCRIPT, 'utf8');
+  _psBatchPrintScriptPath = p;
+  return p;
+}
+function psDocxBatchExportScriptPath() {
+  if (_psDocxBatchExportScriptPath && fs.existsSync(_psDocxBatchExportScriptPath)) return _psDocxBatchExportScriptPath;
+  const dir = path.join(os.tmpdir(), 'uprint-engine');
+  try { fs.mkdirSync(dir, { recursive: true }); } catch (e) {}
+  const p = path.join(dir, 'batch-export-docx.ps1');
+  fs.writeFileSync(p, '\ufeff' + batchPrint.PS_DOCX_BATCH_EXPORT_SCRIPT, 'utf8');
+  _psDocxBatchExportScriptPath = p;
+  return p;
+}
+function saveTempPng(dataUrl) {
+  const prefix = 'data:image/png;base64,';
+  if (typeof dataUrl !== 'string' || !dataUrl.startsWith(prefix)) return '';
+  const b64 = dataUrl.slice(prefix.length);
+  if (!b64 || b64.length > 90 * 1024 * 1024) return '';
+  const buf = Buffer.from(b64, 'base64');
+  if (!buf.length || buf.length > 64 * 1024 * 1024) return '';
+  const dir = path.join(os.tmpdir(), 'uprint-engine');
+  try { fs.mkdirSync(dir, { recursive: true }); } catch (e) {}
+  const tmpPath = path.join(dir, 'img-raster-' + Date.now() + '-' + Math.random().toString(16).slice(2) + '.png');
+  fs.writeFileSync(tmpPath, buf);
+  return tmpPath;
+}
+function removeTempFile(filePath) {
+  const dir = path.join(os.tmpdir(), 'uprint-engine');
+  if (!filePath || path.dirname(filePath) !== dir) return;
+  if (!/^(img-raster-.*\.png|docx-preview-.*\.pdf|batch-.*\.json)$/i.test(path.basename(filePath))) return;
+  try { if (fs.existsSync(filePath)) fs.unlinkSync(filePath); } catch (e) {}
+}
+
 async function printFiles(files, opt, onProgress) {
   const env = await detectEnv();
   if (exiting) throw new Error('插件正在退出');
-  const results = [];
-  let okCount = 0;
-  for (let i = 0; i < files.length; i++) {
-    if (exiting) throw new Error('插件正在退出');
-    const f = files[i];
-    const name = baseName(f);
-    const kind = fileKind(f);
-    onProgress && onProgress({ index: i, total: files.length, file: f, name, status: 'printing' });
 
-    if (!fileExists(f)) {
-      results.push({ file: f, name, ok: false, reason: '文件不存在' });
-      onProgress && onProgress({ index: i, total: files.length, file: f, name, status: 'done', ok: false, reason: '文件不存在' });
-      continue;
+  const safeOpt = opt || {};
+  const total = files.length;
+  const results = new Array(total).fill(null);
+  const emit = (payload) => {
+    if (typeof onProgress === 'function') {
+      try { onProgress(payload); } catch (e) {}
     }
-    if (kind === 'office' || kind === 'other') {
-      const reason = kind === 'office' ? 'Office 文档请先另存为 PDF 再批量打印' : '不支持的文件类型';
-      results.push({ file: f, name, ok: false, reason });
-      onProgress && onProgress({ index: i, total: files.length, file: f, name, status: 'done', ok: false, reason });
-      continue;
+  };
+
+  if (!IS_WIN) {
+    let okCount = 0;
+    for (let i = 0; i < total; i++) {
+      const f = files[i];
+      const name = baseName(f);
+      const kind = fileKind(f);
+      emit({ index: i, total, file: f, name, status: 'printing' });
+      const reason = kind === 'image' ? 'use-browser-print:no-engine' : '不支持的平台';
+      results[i] = { file: f, name, ok: false, engine: 'browser', reason };
+      emit({ index: i, total, file: f, name, status: 'done', ok: false, engine: 'browser', reason });
     }
-
-    let r = { ok: false, reason: 'no-engine' };
-
-    if (kind === 'pdf') {
-      r = await printPdfWin(f, opt);
-    } else if (kind === 'docx') {
-      r = await printDocxWin(f, opt);
-    } else if (kind === 'image') {
-      if (IS_WIN) {
-        r = await printImageWin(f, opt);
-      }
-      if (!r.ok && !(r.reason && r.reason.indexOf('need-canvas-raster') === 0)) {
-        // 其他静默失败交给渲染层浏览器对话框兜底
-        r = { ok: false, engine: 'browser', reason: 'use-browser-print' + (r.reason ? ':' + r.reason : '') };
-      }
-    }
-
-    if (exiting) throw new Error('插件正在退出');
-    if (r.ok) okCount++;
-    results.push({ file: f, name, ok: r.ok, engine: r.engine, reason: r.ok ? '' : r.reason });
-    onProgress && onProgress({ index: i, total: files.length, file: f, name, status: 'done', ok: r.ok, engine: r.engine, reason: r.reason });
+    return { okCount, failCount: total - okCount, results, engine: env.engine };
   }
-  return { okCount, failCount: files.length - okCount, results, engine: env.engine };
+
+  const dir = path.join(os.tmpdir(), 'uprint-engine');
+  try { fs.mkdirSync(dir, { recursive: true }); } catch (e) {}
+  const tempFiles = [];
+
+  try {
+    const entries = [];
+    const docxEntries = [];
+    for (let i = 0; i < total; i++) {
+      const f = files[i];
+      const name = baseName(f);
+      const kind = fileKind(f);
+      if (!fileExists(f)) {
+        emit({ index: i, total, file: f, name, status: 'printing' });
+        results[i] = { file: f, name, ok: false, reason: '文件不存在' };
+        emit({ index: i, total, file: f, name, status: 'done', ok: false, reason: '文件不存在' });
+        continue;
+      }
+      if (kind === 'office' || kind === 'other') {
+        const reason = kind === 'office' ? 'Office 文档请先另存为 PDF 再批量打印' : '不支持的文件类型';
+        emit({ index: i, total, file: f, name, status: 'printing' });
+        results[i] = { file: f, name, ok: false, reason };
+        emit({ index: i, total, file: f, name, status: 'done', ok: false, reason });
+        continue;
+      }
+      const entry = { index: i, file: f, name, kind, tempPdf: '' };
+      entries.push(entry);
+      if (kind === 'docx') {
+        entry.tempPdf = path.join(dir, 'docx-preview-' + Date.now() + '-' + i + '-' + Math.random().toString(16).slice(2) + '.pdf');
+        tempFiles.push(entry.tempPdf);
+        docxEntries.push(entry);
+      }
+    }
+
+    const docxOkSet = new Set();
+    const docxFallbackEntries = [];
+    if (docxEntries.length > 0) {
+      if (exiting) throw new Error('插件正在退出');
+      for (const e of docxEntries) emit({ index: e.index, total, file: e.file, name: e.name, status: 'printing' });
+      const docxManifestPath = path.join(dir, 'batch-docx-' + Date.now() + '-' + Math.random().toString(16).slice(2) + '.json');
+      tempFiles.push(docxManifestPath);
+      fs.writeFileSync(docxManifestPath, JSON.stringify({
+        items: docxEntries.map((e) => ({ index: e.index, docxPath: e.file, pdfPath: e.tempPdf }))
+      }), 'utf8');
+      await runPsStream(['-File', psDocxBatchExportScriptPath(), '-ManifestPath', docxManifestPath], { timeout: 300000 }, (line) => {
+        const ev = batchPrint.parseBatchProgressLine(line);
+        if (!ev) return;
+        if (ev.type === 'docx-ok') docxOkSet.add(ev.index);
+      });
+      if (exiting) throw new Error('插件正在退出');
+      for (const e of docxEntries) {
+        if (docxOkSet.has(e.index) && fileExists(e.tempPdf)) continue;
+        docxFallbackEntries.push(e);
+      }
+    }
+
+    const entryByIndex = new Map();
+    const batchItems = [];
+    const rasterizedPaths = safeOpt.rasterizedPaths && typeof safeOpt.rasterizedPaths === 'object' ? safeOpt.rasterizedPaths : {};
+    for (const e of entries) {
+      entryByIndex.set(e.index, e);
+      if (e.kind === 'image') {
+        const rasterPath = rasterizedPaths[e.file];
+        const usePath = (rasterPath && fileExists(rasterPath)) ? rasterPath : e.file;
+        if (usePath === e.file && needsCanvasRaster(e.file)) {
+          results[e.index] = { file: e.file, name: e.name, ok: false, engine: 'browser', reason: 'need-canvas-raster:unsupported-gdi-format' };
+          emit({ index: e.index, total, file: e.file, name: e.name, status: 'done', ok: false, engine: 'browser', reason: 'need-canvas-raster:unsupported-gdi-format' });
+          continue;
+        }
+        batchItems.push({ index: e.index, path: usePath, kind: 'image', trimWhite: false, usePageRanges: false });
+      } else if (e.kind === 'pdf') {
+        batchItems.push({ index: e.index, path: e.file, kind: 'pdf', trimWhite: false, usePageRanges: true });
+      } else if (e.kind === 'docx' && docxOkSet.has(e.index) && fileExists(e.tempPdf)) {
+        batchItems.push({ index: e.index, path: e.tempPdf, kind: 'pdf', trimWhite: true, usePageRanges: false });
+      }
+    }
+
+    const engineForKind = (kind) => (kind === 'docx' ? 'wps-pdf' : (kind === 'pdf' ? 'windows-pdf' : 'ps-image'));
+
+    if (batchItems.length > 0) {
+      if (exiting) throw new Error('插件正在退出');
+      const manifest = batchPrint.buildBatchPrintManifest(batchItems, safeOpt, PAPER_SIZES);
+      const manifestPath = path.join(dir, 'batch-print-' + Date.now() + '-' + Math.random().toString(16).slice(2) + '.json');
+      tempFiles.push(manifestPath);
+      fs.writeFileSync(manifestPath, JSON.stringify(manifest), 'utf8');
+
+      const completed = new Set();
+      let batchError = '';
+      const r = await runPsStream(['-File', psBatchPrintScriptPath(), '-ManifestPath', manifestPath], { timeout: 600000 }, (line) => {
+        const ev = batchPrint.parseBatchProgressLine(line);
+        if (!ev) return;
+        if (ev.type === 'item-start') {
+          const entry = entryByIndex.get(ev.index);
+          if (entry) emit({ index: entry.index, total, file: entry.file, name: entry.name, status: 'printing' });
+        } else if (ev.type === 'item-done') {
+          const entry = entryByIndex.get(ev.index);
+          if (!entry) return;
+          completed.add(ev.index);
+          const engine = engineForKind(entry.kind);
+          results[ev.index] = { file: entry.file, name: entry.name, ok: true, engine, reason: '' };
+          emit({ index: entry.index, total, file: entry.file, name: entry.name, status: 'done', ok: true, engine, reason: '' });
+        } else if (ev.type === 'item-fail') {
+          const entry = entryByIndex.get(ev.index);
+          if (!entry) return;
+          completed.add(ev.index);
+          const engine = engineForKind(entry.kind);
+          let reason = ev.reason || 'print-failed';
+          if (entry.kind === 'image' && reason.indexOf('need-canvas-raster') !== 0 && reason.indexOf('invalid-printer') < 0) {
+            reason = 'use-browser-print:' + reason;
+          }
+          results[ev.index] = { file: entry.file, name: entry.name, ok: false, engine, reason };
+          emit({ index: entry.index, total, file: entry.file, name: entry.name, status: 'done', ok: false, engine, reason });
+        } else if (ev.type === 'error') {
+          batchError = ev.reason;
+        }
+      });
+
+      if (exiting) throw new Error('插件正在退出');
+      const fallbackReason = batchError || (r.stderr || '').trim().slice(0, 160) || ('batch-print-failed:exit-' + r.code);
+      for (const item of batchItems) {
+        if (completed.has(item.index)) continue;
+        const entry = entryByIndex.get(item.index);
+        if (!entry) continue;
+        const engine = engineForKind(entry.kind);
+        let reason = fallbackReason;
+        if (entry.kind === 'image' && reason.indexOf('invalid-printer') < 0 && reason.indexOf('need-canvas-raster') !== 0) {
+          reason = 'use-browser-print:' + reason;
+        }
+        results[entry.index] = { file: entry.file, name: entry.name, ok: false, engine, reason };
+        emit({ index: entry.index, total, file: entry.file, name: entry.name, status: 'done', ok: false, engine, reason });
+      }
+    }
+
+    for (const e of docxFallbackEntries) {
+      if (exiting) throw new Error('插件正在退出');
+      emit({ index: e.index, total, file: e.file, name: e.name, status: 'printing' });
+      const res = await printDocxWithWps(e.file, safeOpt);
+      results[e.index] = { file: e.file, name: e.name, ok: res.ok, engine: res.engine, reason: res.ok ? '' : res.reason };
+      emit({ index: e.index, total, file: e.file, name: e.name, status: 'done', ok: res.ok, engine: res.engine, reason: res.ok ? '' : res.reason });
+    }
+  } finally {
+    for (const tmp of tempFiles) removeTempFile(tmp);
+  }
+
+  const finalResults = results.map((r, i) => r || { file: files[i], name: baseName(files[i]), ok: false, reason: '未知错误' });
+  const okCount = finalResults.filter((r) => r.ok).length;
+  return { okCount, failCount: finalResults.length - okCount, results: finalResults, engine: env.engine };
 }
 
 /* ------------------------------ 设置持久化 ------------------------------ */
@@ -1425,10 +1145,15 @@ window.uPrint = {
   detectEnv,
   getPrinters: IS_WIN ? getPrintersWin : () => Promise.resolve([]),
   discoverDirectPrinters: IS_WIN ? discoverDirectPrintersWin : () => Promise.resolve([]),
+  refreshPrinters: IS_WIN ? refreshPrintersWin : () => Promise.resolve({ printers: [], directPrinters: [] }),
+  probePrinterByIp: IS_WIN ? probePrinterByIpWin : () => Promise.resolve({ ok: false, message: '仅支持 Windows' }),
   addDirectPrinter: IS_WIN ? addDirectPrinterWin : () => Promise.resolve({ ok: false, message: '仅支持 Windows' }),
   openSystemPrinters: IS_WIN ? openSystemPrintersWin : () => Promise.resolve(false),
   printFiles,
   printImagePng,
+  needsCanvasRaster,
+  saveTempPng,
+  removeTempFile,
   renderPdfPreview,
   prepareDocxPreview,
   removePreviewFile,
